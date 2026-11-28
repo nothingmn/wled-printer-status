@@ -126,6 +126,14 @@ type controllerConfig interface {
 type deviceAPI struct {
 	live *runner
 
+	// fleet is the host's printer list, asked as the caller. A light on this surface is one a
+	// binding drives, and a binding is a printer, so which lights this caller may act on is the
+	// same question the read routes ask: see deviceNamed and visible.go.
+	fleet func() devices
+
+	// bound is how long that question may take. Zero means resolveTimeout.
+	bound time.Duration
+
 	// tables is the granted directory, reached through the same value the editor's routes use so
 	// that there is one answer to where this module's files live.
 	tables *configTables
@@ -170,6 +178,15 @@ func (api deviceAPI) now() time.Time {
 	}
 
 	return time.Now()
+}
+
+// timeout is how long this surface waits for the host's answer about who may see what.
+func (api deviceAPI) timeout() time.Duration {
+	if api.bound > 0 {
+		return api.bound
+	}
+
+	return resolveTimeout
 }
 
 // sleep is how a poll waits for its next attempt.
@@ -226,13 +243,19 @@ func (api deviceAPI) mount(mux *http.ServeMux) {
 	mutating(mux, "POST /devices/{name}/identify", actionOperateResource, api.identify)
 }
 
-// deviceNamed is one light the running set drives, by the name these routes give it.
+// deviceNamed is one light this caller may see, by the name these routes give it.
+//
+// The set is the caller's own, resolved the way the moments routes resolve a light: a light is
+// visible when a binding on it shows a printer this person may see. That is the whole point of the
+// signature — a light that serves only other people's printers is not a light this caller may
+// snapshot, read a preset table from, restore a configuration onto or flash, and it answers as a
+// light this module does not drive rather than as one it does.
 //
 // The set and not a discovery sweep: a snapshot is of a light this module is responsible for, and a
 // route that would copy any address on the network a caller named is a route that reads somebody
-// else's device. Discovery, and adding a light, are the Bindings screen's own work.
-func (api deviceAPI) deviceNamed(name string) (controllerAnswer, bool, error) {
-	found, err := controllersOf(api.live.set())
+// else's device. Discovery, and adding a light, are the settings' own work.
+func (api deviceAPI) deviceNamed(seen visible, name string) (controllerAnswer, bool, error) {
+	found, err := controllersOf(seen.only(api.live.set()))
 	if err != nil {
 		return controllerAnswer{}, false, err
 	}
@@ -247,8 +270,13 @@ func (api deviceAPI) deviceNamed(name string) (controllerAnswer, bool, error) {
 	// its own, so a snapshot, a preset list and an identify can be asked of one with no printer
 	// bound to it (lights.go). Its entry says exactly that — no printers, no taken segments — and
 	// the address is the light's own, so the reads below reach it.
+	//
+	// Only one with no binding at all, which is the rule visible.lightSeen answers: a light whose
+	// bindings are all somebody else's must not arrive here, or this fallback would hand back the
+	// very light the filtered set above just left out.
 	if api.tables != nil {
-		if light, known := api.tables.knownLightNamed(name); known && api.allows(light.Address) {
+		if light, known := api.tables.knownLightNamed(name); known && api.allows(light.Address) &&
+			seen.lightSeen(api.live.set(), light.key()) {
 			return controllerAnswer{
 				Name:     light.name(),
 				Address:  light.Address,
@@ -272,14 +300,24 @@ func (api deviceAPI) lightFor(address string) (controllerConfig, error) {
 	return wled.New(address)
 }
 
-// unknownDevice is the refusal for a light name the running set does not drive, listing the ones it
-// does: the controller routes' own code, because a light here is a controller.
-func (api deviceAPI) unknownDevice(named string) *fault.Fault {
-	found, _ := controllersOf(api.live.set())
+// unknownDevice is the refusal for a light name this module does not drive — or one it drives only
+// for printers this caller may not see, which is the same answer — listing the ones it does: the
+// controller routes' own code, because a light here is a controller.
+//
+// The list is the caller's own: a light this module drives only for printers the caller may not see
+// is not named here, because naming it would be telling them about rows they cannot read.
+func (api deviceAPI) unknownDevice(named string, seen visible) *fault.Fault {
+	found, _ := controllersOf(seen.only(api.live.set()))
 
 	names := make([]string, 0, len(found))
 	for _, one := range found {
 		names = append(names, one.Name)
+	}
+
+	if len(names) == 0 {
+		return ControllerNotFound.New(
+			"This module drives no light of that name that you may see, so there is nothing here for it.").
+			With(fault.StringParam("controller", strings.TrimSpace(named)))
 	}
 
 	return ControllerNotFound.New(fmt.Sprintf(
@@ -289,14 +327,14 @@ func (api deviceAPI) unknownDevice(named string) *fault.Fault {
 
 // deviceAndLight is the resolved light and its client, with the refusal already chosen for a name
 // this module does not drive.
-func (api deviceAPI) deviceAndLight(name string) (controllerAnswer, controllerConfig, *fault.Fault) {
-	found, ok, err := api.deviceNamed(name)
+func (api deviceAPI) deviceAndLight(seen visible, name string) (controllerAnswer, controllerConfig, *fault.Fault) {
+	found, ok, err := api.deviceNamed(seen, name)
 	if err != nil {
 		return controllerAnswer{}, nil, BindingRefused.New(err.Error())
 	}
 
 	if !ok {
-		return controllerAnswer{}, nil, api.unknownDevice(name)
+		return controllerAnswer{}, nil, api.unknownDevice(name, seen)
 	}
 
 	if !api.allows(found.Address) {
@@ -406,7 +444,12 @@ func (api deviceAPI) capture(ctx context.Context, found controllerAnswer, light 
 
 // takeSnapshot is POST /devices/{name}/snapshot: the light in front of a person, copied now.
 func (api deviceAPI) takeSnapshot(w http.ResponseWriter, r *http.Request) {
-	found, light, refused := api.deviceAndLight(r.PathValue("name"))
+	seen, ok := seenOrRefuse(w, r, api.fleet, api.timeout())
+	if !ok {
+		return
+	}
+
+	found, light, refused := api.deviceAndLight(seen, r.PathValue("name"))
 	if refused != nil {
 		refuse(w, r, refused)
 
@@ -460,7 +503,12 @@ func (api deviceAPI) takeSnapshot(w http.ResponseWriter, r *http.Request) {
 // be read, so the list of them has to work while the light is dead. Nothing on this route opens a
 // socket to a controller.
 func (api deviceAPI) listSnapshot(w http.ResponseWriter, r *http.Request) {
-	found, ok, err := api.deviceNamed(r.PathValue("name"))
+	seen, answered := seenOrRefuse(w, r, api.fleet, api.timeout())
+	if !answered {
+		return
+	}
+
+	found, ok, err := api.deviceNamed(seen, r.PathValue("name"))
 	if err != nil {
 		refuse(w, r, BindingRefused.New(err.Error()))
 
@@ -468,7 +516,7 @@ func (api deviceAPI) listSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !ok {
-		refuse(w, r, api.unknownDevice(r.PathValue("name")))
+		refuse(w, r, api.unknownDevice(r.PathValue("name"), seen))
 
 		return
 	}
@@ -536,7 +584,12 @@ func (api deviceAPI) listSnapshot(w http.ResponseWriter, r *http.Request) {
 // is the page that has to show the table: eight sections written, three refused, and the network
 // section sent without its credential. A restore shows the same table again, from the same function.
 func (api deviceAPI) readSnapshot(w http.ResponseWriter, r *http.Request) {
-	found, ok, err := api.deviceNamed(r.PathValue("name"))
+	seen, answered := seenOrRefuse(w, r, api.fleet, api.timeout())
+	if !answered {
+		return
+	}
+
+	found, ok, err := api.deviceNamed(seen, r.PathValue("name"))
 	if err != nil {
 		refuse(w, r, BindingRefused.New(err.Error()))
 
@@ -544,7 +597,7 @@ func (api deviceAPI) readSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !ok {
-		refuse(w, r, api.unknownDevice(r.PathValue("name")))
+		refuse(w, r, api.unknownDevice(r.PathValue("name"), seen))
 
 		return
 	}
@@ -687,7 +740,12 @@ const (
 // It reads and nothing else. There is no preset here whose body this module copies, keeps or writes,
 // and no member that could carry one: naming a preset is the whole of this module's part in them.
 func (api deviceAPI) listPresets(w http.ResponseWriter, r *http.Request) {
-	found, ok, err := api.deviceNamed(r.PathValue("name"))
+	seen, answered := seenOrRefuse(w, r, api.fleet, api.timeout())
+	if !answered {
+		return
+	}
+
+	found, ok, err := api.deviceNamed(seen, r.PathValue("name"))
 	if err != nil {
 		refuse(w, r, BindingRefused.New(err.Error()))
 
@@ -695,7 +753,7 @@ func (api deviceAPI) listPresets(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !ok {
-		refuse(w, r, api.unknownDevice(r.PathValue("name")))
+		refuse(w, r, api.unknownDevice(r.PathValue("name"), seen))
 
 		return
 	}
@@ -820,7 +878,15 @@ func seconds(d time.Duration) float64 {
 // from, and a copy of the light as it is now is on disk. Every refusal before the write leaves the
 // light exactly as it was.
 func (api deviceAPI) restore(w http.ResponseWriter, r *http.Request) {
-	found, ok, err := api.deviceNamed(r.PathValue("name"))
+	// Who is asking, before the body is read and long before anything is written: a restore
+	// rewrites a controller's whole configuration, so a light whose printers this caller may not
+	// see is refused here, as a light this module does not drive — and nothing is dialled.
+	seen, answered := seenOrRefuse(w, r, api.fleet, api.timeout())
+	if !answered {
+		return
+	}
+
+	found, ok, err := api.deviceNamed(seen, r.PathValue("name"))
 	if err != nil {
 		refuse(w, r, BindingRefused.New(err.Error()))
 
@@ -828,7 +894,7 @@ func (api deviceAPI) restore(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !ok {
-		refuse(w, r, api.unknownDevice(r.PathValue("name")))
+		refuse(w, r, api.unknownDevice(r.PathValue("name"), seen))
 
 		return
 	}

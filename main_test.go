@@ -692,7 +692,7 @@ func storeSettings(t *testing.T, written *Settings) {
 // list, persisted false, and the sentence about discovery rather than a failure.
 func TestTheLightsRouteIsOnTheProcesssOwnMux(t *testing.T) {
 	recorder := httptest.NewRecorder()
-	routes().ServeHTTP(recorder, forwarded(http.MethodGet, "/lights", nil))
+	routesOver(printersAre()).ServeHTTP(recorder, forwarded(http.MethodGet, "/lights", nil))
 
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("GET /lights answered %d, want %d: %s", recorder.Code, http.StatusOK, recorder.Body.String())

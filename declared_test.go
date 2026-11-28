@@ -243,7 +243,8 @@ func TestNoFilledSlotDrivesNothingAndShowsFiveEmptySlots(t *testing.T) {
 	forgetSeen()
 
 	mux := http.NewServeMux()
-	lightsAPI{tables: tables, slots: declaration.DeclaredLights, permits: declaration.declares}.mount(mux)
+	lightsAPI{tables: tables, slots: declaration.DeclaredLights, permits: declaration.declares,
+		live: r, fleet: printersAre("printer-1")}.mount(mux)
 
 	recorder := httptest.NewRecorder()
 	mux.ServeHTTP(recorder, forwarded(http.MethodGet, "/lights", nil))

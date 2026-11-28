@@ -10,6 +10,44 @@ refusal. Name the route and the setting key, never a function or a file.
 A change that has landed but has not been released sits under `Unreleased` at
 the top, and `version:` in `module.yaml` is the newest released heading below it.
 
+## 0.9.3 — 2026-11-28
+
+**Every route that acts on a light now acts only on the lights showing a printer you may see, and a
+controller that answers with a redirect is refused rather than followed.** This is a fix under the same
+declaration: the five light slots, the five egress entries and the two ports are unchanged, and no route is
+added, removed or renamed. Two things in `module.yaml` do change — its `version:` and the `sends:` sentence
+of all five egress entries — so **re-add the module after upgrading**: an instance updated in place keeps
+the egress text it was installed with, and the approval prompt would otherwise still describe what 0.9.2
+sent.
+
+- **`POST /refresh` sweeps and answers only the bindings whose printer you may see.** A light showing
+  somebody else's printer is not swept and is not a row in the answer — not a row with its printer left
+  blank — and `count`, `refreshed`, `skipped` and `failed` are counted off what is left. A person who may
+  see none of them is answered the same "there is nothing to refresh" sentence a fresh install gets.
+- **`POST /devices/{name}/restore` refuses a light that shows only other people's printers**, with
+  `CONTROLLER_NOT_FOUND` — the same answer a light this module does not drive gets — and refuses before
+  the snapshot is read, the light is contacted or anything is written. `POST /devices/{name}/snapshot`,
+  `POST /devices/{name}/identify` and the three `/devices/{name}/…` reads refuse the same light the same
+  way. A light with no printer on it at all is unchanged: it is still yours to snapshot, restore and flash.
+- **`GET /lights` answers the caller's own lights.** A light that shows only other people's printers is not
+  one of the cards, its slot is drawn empty, and `count` is the number of cards. `GET /controllers`,
+  `GET /controllers/{name}` and the devices routes agree with it: one light, one answer about whether it is
+  yours to see, whichever route asks.
+- **`POST /lights/{name}/ignore` no longer names a binding you may not see.** The refusal still says the
+  light is in use and still names the bindings that are yours; a light whose only bindings are somebody
+  else's is refused without a list.
+- **`DELETE /bindings/{id}`'s `driving` is about your own bindings.** It is `false` when the bindings that
+  are left are not ones you may see, so the bit can no longer say a light is being driven on your behalf
+  when the one driving it belongs to somebody else.
+- **A controller that answers a redirect is refused, not followed.** A `302`, `301` or `307` from a light
+  used to send this module to whatever address the answer named — a host that appears in no egress entry
+  the operator approved. It is now refused in words that name both addresses and say why nothing was sent,
+  and the light is reported as not answering that request.
+- **The egress `sends` names the elapsed time and the state word and colour.** All five entries now say
+  what a panel carries in full: the printer's name, the job's name, the percentage, the time left, the
+  finish time, how long it has been printing, temperatures, material and layer, and the printer's state as
+  a word and a colour, sent as pixels.
+
 ## 0.9.2 — 2026-11-28
 
 **The writes now resolve the printer as the caller, and the two answers that listed bindings no longer name
@@ -34,6 +72,10 @@ did, one by reading it back and one by letting a caller configure a printer they
   same: the printer's name, the job's name, the percentage, the time left, the finish time, temperatures,
   material and layer, drawn here and sent as pixels, with the state write on port 80 and the pixels over DDP
   on 4048.
+- **Re-add the module after upgrading, even though nothing else about it changed.** The `sends:` sentence is
+  part of the declaration the operator approves, and the core does not keep a release's egress in the
+  instance record: a module updated in place goes on describing the text it was installed with. Re-adding it
+  is what makes the approval prompt and the running declaration agree.
 
 ## 0.9.1 — 2026-11-27
 

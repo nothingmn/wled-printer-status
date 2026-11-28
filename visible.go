@@ -148,6 +148,52 @@ func (v visible) bindingNamed(set bindings, name string) (binding, bool) {
 	return found, true
 }
 
+// lightSeen reports whether one light is this caller's to see, which is the rule GET /controllers
+// and GET /controllers/{name} already answer by: a light is visible when a binding on it shows a
+// printer this person may see.
+//
+// A light that carries no binding at all is visible to everybody, and that is not a hole in the
+// rule. It names no printer, so it says nothing about the fleet: it is one of the module's own
+// declared addresses, which every caller was shown at install. Hiding it would take the segment
+// picker off the screen of the person about to put the first printer on it, which is the one thing
+// schema version 7's light-as-a-thing-of-its-own exists for.
+//
+// The two cases are one answer to a caller who may not see the light: a light whose bindings are
+// all somebody else's is refused exactly as a light this module does not drive. See deviceNamed.
+func (v visible) lightSeen(set bindings, key string) bool {
+	carried := false
+
+	for _, b := range set {
+		if lightKey(b.Address) != key {
+			continue
+		}
+
+		carried = true
+
+		if v.has(b.DeviceID) {
+			return true
+		}
+	}
+
+	return !carried
+}
+
+// drivenFor is a sweep narrowed to the targets whose printer the caller may see: the intersection
+// of what the module drives and what this person may look at, which is the scope of every bulk
+// write (R14). A target whose printer is not visible is not a row in the answer with its printer
+// blanked out; it is not swept and it is not there.
+func drivenFor(targets []*previewTarget, seen visible) []*previewTarget {
+	out := make([]*previewTarget, 0, len(targets))
+
+	for _, target := range targets {
+		if seen.has(target.printer) {
+			out = append(out, target)
+		}
+	}
+
+	return out
+}
+
 // publishedFor is the frames the watch published, narrowed to the printers the caller may see.
 //
 // A published frame names its printer, so a frame for a printer this person may not see is a row

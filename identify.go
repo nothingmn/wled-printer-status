@@ -413,7 +413,15 @@ type identifyStarted struct {
 func (api deviceAPI) identify(w http.ResponseWriter, r *http.Request) {
 	named := r.PathValue("name")
 
-	found, ok, err := api.deviceNamed(named)
+	// A flash writes a light's power, so the light is resolved as the caller first: one whose
+	// printers this person may not see answers as a light this module does not drive, and nothing
+	// is flashed.
+	seen, answered := seenOrRefuse(w, r, api.fleet, api.timeout())
+	if !answered {
+		return
+	}
+
+	found, ok, err := api.deviceNamed(seen, named)
 	if err != nil {
 		refuse(w, r, BindingRefused.New(err.Error()))
 
@@ -421,7 +429,7 @@ func (api deviceAPI) identify(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !ok {
-		refuse(w, r, api.unknownDevice(named))
+		refuse(w, r, api.unknownDevice(named, seen))
 
 		return
 	}

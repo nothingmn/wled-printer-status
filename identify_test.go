@@ -181,7 +181,7 @@ func newIdentifyHarness(t *testing.T, borrowed bool, store lights, state wled.St
 	forgetSeen()
 
 	mux := http.NewServeMux()
-	deviceAPI{live: live, clock: clock.Now}.mount(mux)
+	deviceAPI{live: live, fleet: printersAre("printer-a"), clock: clock.Now}.mount(mux)
 
 	ctx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)

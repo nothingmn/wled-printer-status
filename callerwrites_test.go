@@ -265,6 +265,14 @@ func TestTheDeleteAnswerListsOnlyTheCallersOwnBindings(t *testing.T) {
 		t.Fatalf("the delete answers count %v, want 0: %v", body["count"], body)
 	}
 
+	// And the bit beside them: `driving` is about this caller's own printers too, so a module still
+	// driving somebody else's binding is not "driving" to the person who has just deleted their last
+	// one. A `true` here is a `true` about a printer they may not see.
+	if driving, _ := body["driving"].(bool); driving {
+		t.Fatalf("the delete answers driving true after the caller's last binding was deleted, and the "+
+			"one left is a printer they may not see: %v", body)
+	}
+
 	// The delete itself happened: what the caller owns is gone from the module and from its store.
 	if left := api.storedPrinters(t); len(left) != 1 || left[0] != "printer-b" {
 		t.Fatalf("the store holds %v after the delete, want the one binding that is not the caller's", left)
@@ -549,6 +557,7 @@ func TestTheManifestSaysWhatAPanelPictureCarries(t *testing.T) {
 	// Everything a person's panel shows, named as what crosses.
 	for _, want := range []string{
 		"printer's name", "job's name", "percentage", "time left", "finish time",
+		"elapsed print time", "state as a word and a colour",
 		"temperatures", "material", "layer",
 	} {
 		if !strings.Contains(sends[0], want) {

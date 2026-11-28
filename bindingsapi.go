@@ -720,6 +720,11 @@ func (api bindingAPI) deleteBinding(w http.ResponseWriter, r *http.Request) {
 
 	// What is left is what the caller may see of what is left: the set a delete answers with is a
 	// list of bindings, and a list of bindings is a list of printers. See visible.go.
+	//
+	// `driving` is read off the same narrowed set, and not off the module's: a caller who has just
+	// deleted the only binding they could see is told `false`, because "is this module still driving
+	// anything of yours" is the question the bit answers, and `true` there would be a `true` about
+	// somebody else's printer.
 	rest := seen.only(left)
 
 	answer(w, http.StatusOK, map[string]any{
@@ -727,7 +732,7 @@ func (api bindingAPI) deleteBinding(w http.ResponseWriter, r *http.Request) {
 		"remaining": answersOf(rest, namesOf(seen)),
 		"count":     len(rest),
 		"applied":   true,
-		"driving":   len(left) > 0,
+		"driving":   len(rest) > 0,
 		"persisted": true,
 		"note":      appliedNote,
 	})
@@ -1026,8 +1031,14 @@ func (api bindingAPI) readController(w http.ResponseWriter, r *http.Request) {
 	// are exactly what a person adding a binding to it needs to see — schema version 7's whole
 	// point is that a light exists before anything is shown on it (lights.go). Its entry carries no
 	// printers and no taken segments, because nothing is bound to it yet.
+	//
+	// Only one with no binding at all: a light whose bindings all show printers this person may not
+	// see is answered as a controller this module does not drive, above, and this fallback must not
+	// hand it back. visible.lightSeen is that rule, and it is the same one GET /devices/{name}/…
+	// resolves a light by.
 	if api.tables != nil {
-		if light, ok := api.tables.knownLightNamed(name); ok && api.allows(light.Address) {
+		if light, ok := api.tables.knownLightNamed(name); ok && api.allows(light.Address) &&
+			seen.lightSeen(api.live.set(), light.key()) {
 			answer(w, http.StatusOK, api.readSegments(r.Context(), controllerAnswer{
 				Name:     light.name(),
 				Address:  light.Address,

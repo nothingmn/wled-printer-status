@@ -68,6 +68,24 @@ func printerNamed(id string) deviceapi.Device {
 	return deviceapi.Device{ID: id, Name: strings.ToUpper(id), Connected: true}
 }
 
+// printersAre is a host that answers the same list for everybody: the fixture for a surface whose
+// subject is a light rather than who may see which printer.
+func printersAre(ids ...string) func() devices {
+	page := make([]deviceapi.Device, 0, len(ids))
+
+	for _, id := range ids {
+		page = append(page, printerNamed(id))
+	}
+
+	return func() devices { return fakeFleet{page: deviceapi.Page{Items: page, Total: len(page)}} }
+}
+
+// noWatch is a running set with no bindings: every light is a light with no printer on it, so no
+// light is hidden from anybody by the visibility rule.
+func noWatch() *runner {
+	return &runner{held: bindings{}, layout: defaultLayout(), logf: quiet}
+}
+
 // twoOwners is the fixture every test here runs on: one printer on the panel, one on the strip, each
 // owned by a different person. It is the case the finding was about — someone opening the extension
 // and reading the other person's machine.

@@ -477,7 +477,14 @@ func New(baseURL string, opts ...Option) (*Client, error) {
 		return nil, fmt.Errorf("wled: the controller address %q names no host", baseURL)
 	}
 
-	client := &Client{base: base, http: &http.Client{Timeout: DefaultTimeout}}
+	// A controller that answers a redirect is refused rather than followed: following one
+	// would take this process to a host that appears in no `egress:` entry the operator
+	// approved, which makes the install prompt a false statement without the manifest
+	// changing. See refuseRedirect.
+	client := &Client{base: base, http: &http.Client{
+		Timeout:       DefaultTimeout,
+		CheckRedirect: refuseRedirect,
+	}}
 
 	for _, option := range opts {
 		if option != nil {
@@ -1624,6 +1631,13 @@ func (c *Client) do(ctx context.Context, method, path string, payload, out any) 
 
 	answer, err := c.http.Do(request)
 	if err != nil {
+		// A redirect is a fact about the controller, not an unreachable host: it is
+		// returned as its own typed error rather than wrapped in one.
+		var redirected *RedirectError
+		if errors.As(err, &redirected) {
+			return redirected
+		}
+
 		return c.transportError(endpoint, err)
 	}
 
@@ -1668,6 +1682,43 @@ func (c *Client) do(ctx context.Context, method, path string, payload, out any) 
 	}
 
 	return nil
+}
+
+// RedirectError is a controller's answer that tried to send this process somewhere else.
+//
+// It is a refusal and not a hop. The install prompt states the hosts and ports this
+// process may reach — five controllers on port 80 and DDP on 4048 — and a controller
+// that answers `302 Location: http://<anything>/` would make that statement false
+// without the manifest changing. A WLED controller has no reason to redirect a read
+// or a write, so an answer that does is not one this package follows.
+type RedirectError struct {
+	// From is the address this module dialled, which is the one the operator declared.
+	From string
+	// To is where the controller's Location header pointed.
+	To string
+}
+
+// Error says what happened and why nothing was sent there, in one sentence a person
+// reading the module's log or a light's refusal can act on.
+func (e *RedirectError) Error() string {
+	return fmt.Sprintf(
+		"wled: %s answered a redirect to %s: this module reaches only the addresses the operator declared, "+
+			"so the redirect was not followed and no request was sent there", e.From, e.To)
+}
+
+// refuseRedirect is the client's redirect policy: refuse, rather than Go's default of
+// following up to ten hops including to another host.
+//
+// It is a package-level function so that every client New builds carries it, and it
+// answers with a typed error so that the refusal reads as a fact about the controller
+// rather than as an unreachable host.
+func refuseRedirect(request *http.Request, via []*http.Request) error {
+	from := ""
+	if len(via) > 0 {
+		from = via[len(via)-1].URL.String()
+	}
+
+	return &RedirectError{From: from, To: request.URL.String()}
 }
 
 // transportError turns a transport failure into the typed error a caller can act

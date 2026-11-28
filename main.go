@@ -126,7 +126,7 @@ import (
 // manifest's, and the host holds the two to each other.
 const (
 	name    = "wled-printer-status"
-	release = extension.Version("0.9.2")
+	release = extension.Version("0.9.3")
 
 	// repository is where this module's source lives. It is published with the build facts rather
 	// than written into the browser bundle, so the one address a screen links to comes off the
@@ -1144,6 +1144,7 @@ func routesOver(host func() devices) http.Handler {
 	// configuration: see devicesapi.go.
 	deviceAPI{
 		live:   live,
+		fleet:  held,
 		tables: tables,
 		// A snapshot, a preset list, a restore and an identify all read or write one light, so
 		// all four ask the declaration first.
@@ -1154,6 +1155,8 @@ func routesOver(host func() devices) http.Handler {
 	// per light from, and the ignore flag. There is no add and no remove — the addresses are the
 	// extension's own settings. See lights.go.
 	lightsAPI{
+		live:    live,
+		fleet:   held,
 		tables:  tables,
 		slots:   declaredNow,
 		permits: addressDeclared,
@@ -1168,9 +1171,9 @@ func routesOver(host func() devices) http.Handler {
 	}.mount(mux)
 
 	// `Refresh everything`, the header's second button beside the pause: every binding the module
-	// drives, written from the reading taken at this moment, whether or not the picture changed.
-	// See refresh.go.
-	refreshAPI{}.mount(mux)
+	// drives and this caller may see, written from the reading taken at this moment, whether or not
+	// the picture changed. See refresh.go.
+	refreshAPI{fleet: held}.mount(mux)
 
 	mux.HandleFunc("GET /wled-printer-status", func(w http.ResponseWriter, r *http.Request) {
 		answer(w, http.StatusOK, map[string]any{

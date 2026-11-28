@@ -369,6 +369,17 @@ type lightProber interface {
 // It is a value with its own fields for the reason deviceAPI is: a test runs the same handlers over
 // a store of its own and a light that needs no network.
 type lightsAPI struct {
+	// live is the watch's running set: which bindings are on which light, which is what decides
+	// whether a light is this caller's to see. See listLights.
+	live *runner
+
+	// fleet is the host's printer list, asked as the caller, for the same reason: a light is the
+	// caller's when a binding on it shows a printer they may see.
+	fleet func() devices
+
+	// bound is how long that question may take. Zero means resolveTimeout.
+	bound time.Duration
+
 	// tables is the store the list lives in. Nil means this module was granted no data directory,
 	// and then a light cannot be kept — see StoreUnavailable.
 	tables *configTables
@@ -393,6 +404,19 @@ type lightsAPI struct {
 	// declaration is in force. The process sets it to addressDeclared, so an installed module
 	// always answers from its options and an empty answer permits nothing.
 	permits func(string) bool
+}
+
+// set is the watch's running set: the bindings that decide which light is whose.
+//
+// A surface built with no watch — the shapes a test builds for the light list alone — has no
+// bindings, which is an instance whose watch has not started: every light is a light with no
+// printer on it, and none of them is hidden from anybody by this filter.
+func (api lightsAPI) set() bindings {
+	if api.live == nil {
+		return nil
+	}
+
+	return api.live.set()
 }
 
 // declaredSlots is the five slots this screen draws, or nil for an instance that has no
@@ -435,6 +459,15 @@ func (api lightsAPI) waited() time.Duration {
 	}
 
 	return lightProbeTimeout
+}
+
+// timeout is how long this surface waits for the host's answer about who may see what.
+func (api lightsAPI) timeout() time.Duration {
+	if api.bound > 0 {
+		return api.bound
+	}
+
+	return resolveTimeout
 }
 
 // at is the instant a reading is dated at.
@@ -616,9 +649,29 @@ const (
 // module may contact, and it is left out rather than drawn as a card that could never be read: the
 // declaration is the list. An instance with no declaration in force — the shape of every build
 // before 0.9.0, and of the tests — answers the store's rows as it always did.
+//
+// # Who is asking
+//
+// A light is the caller's to see when a binding on it shows a printer they may see — the rule GET
+// /controllers already answers by — and a light with no binding at all is everybody's, because it
+// names no printer. A light whose bindings all show somebody else's printers is not in `lights` and
+// its slot is drawn empty: the address, the firmware and the age of the last reading are all facts
+// about a light this person has no row of their own on, and leaving them here would undo the filter
+// GET /controllers makes one route away. See visible.lightSeen.
+//
+// The slots keep their five entries whoever is asking, because the shape is the cap: a slot hidden
+// by its light is answered as an empty one, which is the same thing this screen says about a slot
+// the operator has not filled in — and filling it in is the settings' work, not this screen's.
 func (api lightsAPI) listLights(w http.ResponseWriter, r *http.Request) {
+	seen, ok := seenOrRefuse(w, r, api.fleet, api.timeout())
+	if !ok {
+		return
+	}
+
+	set := api.set()
+
 	if api.tables == nil {
-		slots := api.slotAnswers(nil)
+		slots := api.slotAnswers(nil, seen, set)
 
 		answer(w, http.StatusOK, lightsAnswer{Lights: []lightAnswer{}, Count: 0, Persisted: false,
 			Slots: slots, SlotCount: len(slots),
@@ -632,7 +685,7 @@ func (api lightsAPI) listLights(w http.ResponseWriter, r *http.Request) {
 		// A list this module cannot read is a module with no store, which is not an error for the
 		// screen: it says so. The sentence about where addresses live is still here, because it
 		// is true whether or not a document could be read.
-		slots := api.slotAnswers(nil)
+		slots := api.slotAnswers(nil, seen, set)
 
 		answer(w, http.StatusOK, lightsAnswer{Lights: []lightAnswer{}, Count: 0, Persisted: false,
 			Slots: slots, SlotCount: len(slots),
@@ -648,10 +701,14 @@ func (api lightsAPI) listLights(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
+		if !seen.lightSeen(set, light.key()) {
+			continue
+		}
+
 		known = append(known, lightAnswerOf(light))
 	}
 
-	slots := api.slotAnswers(config.Lights)
+	slots := api.slotAnswers(config.Lights, seen, set)
 
 	note := lightsPersistedNote
 
@@ -679,15 +736,22 @@ func (api lightsAPI) listLights(w http.ResponseWriter, r *http.Request) {
 
 // slotAnswers is the declaration as the screen draws it, with each filled slot's facts read from
 // the store row for that address.
-func (api lightsAPI) slotAnswers(stored []storedLight) []lightSlot {
+//
+// A slot whose light this caller may not see is drawn as an empty one: no address and no facts.
+// The five entries stay, because the count is the cap and a screen that lost an entry would be
+// drawing a different module; what it loses is everything about a light this person has no row of
+// their own on. See listLights.
+func (api lightsAPI) slotAnswers(stored []storedLight, seen visible, set bindings) []lightSlot {
 	declared := api.declaredSlots()
 
 	out := make([]lightSlot, 0, len(declared))
 
 	for _, slot := range declared {
-		said := lightSlot{Slot: slot.Slot, Filled: slot.Filled}
+		shown := slot.Filled && seen.lightSeen(set, lightKey(slot.Address))
 
-		if !slot.Filled {
+		said := lightSlot{Slot: slot.Slot, Filled: shown}
+
+		if !shown {
 			said.Note = fmt.Sprintf(
 				"Slot %d is empty. Fill it in the extension's own settings — light%d_address — not on this screen; "+
 					"this module reads nothing at that slot until it has an address. A light address is plain http on "+
@@ -787,11 +851,46 @@ func (api lightsAPI) setIgnored(w http.ResponseWriter, r *http.Request, ignored 
 		}
 
 		if len(users) > 0 {
+			// Who is asking, because the refusal is a sentence about what is on this light and a
+			// binding id begins with a printer's device id. Only the bindings whose printer this
+			// person may see are named, and a caller who may see none of them is refused without
+			// a list at all — the same sentence for a light whose printers are all somebody
+			// else's, so the answer is never an oracle about who else is on this module.
+			seen, answered := seenOrRefuse(w, r, api.fleet, api.timeout())
+			if !answered {
+				return
+			}
+
+			shown := make([]string, 0, len(users))
+
+			for i, one := range users {
+				if !seen.has(one.Printer) {
+					continue
+				}
+
+				label := strings.TrimSpace(one.ID)
+				if label == "" {
+					label = fmt.Sprintf("binding %d", i+1)
+				}
+
+				shown = append(shown, label)
+			}
+
+			if len(shown) > 0 {
+				refuse(w, r, LightRefused.New(fmt.Sprintf(
+					"%s is shown by %s, so it cannot be ignored: a binding is this module's promise to write to that light, "+
+						"and a light it is writing to is not one it may hide. Delete the binding on the Bindings screen first, "+
+						"and then ignore the light. Nothing was changed.",
+					known.name(), strings.Join(shown, ", "))).
+					With(fault.StringParam("light", known.name())))
+
+				return
+			}
+
 			refuse(w, r, LightRefused.New(fmt.Sprintf(
-				"%s is shown by %s, so it cannot be ignored: a binding is this module's promise to write to that light, "+
-					"and a light it is writing to is not one it may hide. Delete the binding on the Bindings screen first, "+
-					"and then ignore the light. Nothing was changed.",
-				known.name(), strings.Join(users, ", "))).
+				"%s is shown by a binding, so it cannot be ignored: a binding is this module's promise to write to that "+
+					"light, and a light it is writing to is not one it may hide. Delete the binding on the Bindings screen "+
+					"first, and then ignore the light. Nothing was changed.", known.name())).
 				With(fault.StringParam("light", known.name())))
 
 			return
@@ -856,42 +955,37 @@ func ignoredNote(light storedLight, ignored bool) string {
 		light.name(), light.name())
 }
 
-// bindingsOn is the bindings that name one light, in the operator's order, as the refusal above
-// names them.
+// bindingsOn is the binding lines that name one light, in the operator's order, as the refusal
+// above reads them.
 //
 // A binding line is read as the line it is and not resolved into a set: what this needs is which
-// bindings name the light, and the line carries it — the printer's name on the host is not
-// consulted, so a host that is not answering must not be able to block removing a light from a
-// list that has nothing to do with printers.
-func (api lightsAPI) bindingsOn(light storedLight) ([]string, error) {
+// bindings name the light and which printer each one watches, and the line carries both — the
+// printer's name on the host is not consulted, so a host that is not answering must not be able to
+// block removing a light from a list that has nothing to do with printers.
+func (api lightsAPI) bindingsOn(light storedLight) ([]bindingSetting, error) {
 	config, err := api.tables.load()
 	if err != nil {
 		return nil, err
 	}
 
-	return addressesNaming(config.Bindings, light.key())
+	return entriesNaming(config.Bindings, light.key())
 }
 
-// addressesNaming is every binding line that names one light, read without resolving a printer.
-func addressesNaming(entries []json.RawMessage, key string) ([]string, error) {
+// entriesNaming is every binding line that names one light, read without resolving a printer.
+func entriesNaming(entries []json.RawMessage, key string) ([]bindingSetting, error) {
 	parsed, err := parseBindingEntries(entries)
 	if err != nil {
 		return nil, err
 	}
 
-	users := make([]string, 0, 1)
+	users := make([]bindingSetting, 0, 1)
 
-	for i, one := range parsed {
+	for _, one := range parsed {
 		if lightKey(one.Controller) != key {
 			continue
 		}
 
-		label := strings.TrimSpace(one.ID)
-		if label == "" {
-			label = fmt.Sprintf("binding %d", i+1)
-		}
-
-		users = append(users, label)
+		users = append(users, one)
 	}
 
 	return users, nil

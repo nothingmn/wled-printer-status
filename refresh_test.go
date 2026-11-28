@@ -297,14 +297,25 @@ func TestARefreshWritesOnlyTheSegmentTheModuleOwns(t *testing.T) {
 	}
 }
 
+// freshHost clears the kept visibility answers, so that the host this fixture hands over is the one
+// the route asks. The answers are kept per person for thirty seconds and another fixture's host has
+// answered for the same person. See forgetSeen.
+func freshHost(t *testing.T) {
+	t.Helper()
+
+	forgetSeen()
+	t.Cleanup(forgetSeen)
+}
+
 // TestARefreshWithNothingBoundSaysSo is the empty case, through the process's own mux: a fresh
 // install drives nothing, and the answer says there is nothing to refresh rather than an empty
 // success a screen would draw as a blank panel.
 func TestARefreshWithNothingBoundSaysSo(t *testing.T) {
+	freshHost(t)
 	forgetPreview()
 
 	recorder := httptest.NewRecorder()
-	routes().ServeHTTP(recorder, forwarded(http.MethodPost, "/refresh", nil))
+	routesOver(printersAre()).ServeHTTP(recorder, forwarded(http.MethodPost, "/refresh", nil))
 
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("POST /refresh answered %d, want %d: %s", recorder.Code, http.StatusOK, recorder.Body.String())
@@ -327,6 +338,8 @@ func TestARefreshWithNothingBoundSaysSo(t *testing.T) {
 // TestASecondPressIsRefusedWhileOneRuns is the double-fire guard, at the route and not in the
 // screen: two browsers, or a double press on a page that has not been told yet, arrive here.
 func TestASecondPressIsRefusedWhileOneRuns(t *testing.T) {
+	freshHost(t)
+
 	strip := newFakeStrip()
 	strip.state = deskLight()
 
@@ -374,7 +387,7 @@ func TestASecondPressIsRefusedWhileOneRuns(t *testing.T) {
 
 	go func() {
 		recorder := httptest.NewRecorder()
-		routes().ServeHTTP(recorder, forwarded(http.MethodPost, "/refresh", nil))
+		routesOver(printersAre("printer-1")).ServeHTTP(recorder, forwarded(http.MethodPost, "/refresh", nil))
 
 		first <- recorder
 	}()
@@ -389,7 +402,7 @@ func TestASecondPressIsRefusedWhileOneRuns(t *testing.T) {
 	waitFor(t, "the sweep to be running", func() bool { return sweepingRefresh.Load() })
 
 	second := httptest.NewRecorder()
-	routes().ServeHTTP(second, forwarded(http.MethodPost, "/refresh", nil))
+	routesOver(printersAre("printer-1")).ServeHTTP(second, forwarded(http.MethodPost, "/refresh", nil))
 
 	if second.Code != http.StatusConflict {
 		t.Fatalf("the second press answered %d, want %d: %s", second.Code, http.StatusConflict, second.Body.String())
@@ -443,10 +456,11 @@ func TestASecondPressIsRefusedWhileOneRuns(t *testing.T) {
 // openapi.json and proved in a handler test of its own is still a 404 for the operator if nobody
 // mounted it in routes().
 func TestTheRefreshRouteIsOnTheProcesssOwnMux(t *testing.T) {
+	freshHost(t)
 	forgetPreview()
 
 	recorder := httptest.NewRecorder()
-	routes().ServeHTTP(recorder, forwarded(http.MethodPost, "/refresh", nil))
+	routesOver(printersAre()).ServeHTTP(recorder, forwarded(http.MethodPost, "/refresh", nil))
 
 	if recorder.Code == http.StatusNotFound {
 		t.Fatalf("POST /refresh answered 404: the route is not on the process's own mux")

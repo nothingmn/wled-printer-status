@@ -1396,3 +1396,87 @@ func TestSetSegmentsRefusesABodyAControllerCannotTake(t *testing.T) {
 		t.Fatalf("a refused body was still sent: %v", recorder.methods)
 	}
 }
+
+// TestAControllersRedirectIsRefusedAndNotFollowed proves the response half of the
+// declared space: a controller that answers 302 does not send this process to the
+// host its Location header names. Go's default client follows up to ten redirects,
+// including to another host, and the module's egress declaration is a statement
+// about the hosts it reaches — so a redirect is refused, in words that say why, and
+// the host it named is never contacted.
+func TestAControllersRedirectIsRefusedAndNotFollowed(t *testing.T) {
+	var elsewhereMu sync.Mutex
+
+	elsewhereRequests := 0
+
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		elsewhereMu.Lock()
+		elsewhereRequests++
+		elsewhereMu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, infoBody)
+	}))
+	defer elsewhere.Close()
+
+	var controllerRequests int
+
+	controller := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		controllerRequests++
+
+		http.Redirect(w, r, elsewhere.URL+r.URL.Path, http.StatusFound)
+	}))
+	defer controller.Close()
+
+	_, err := client(t, controller.URL).Info(context.Background())
+	if err == nil {
+		t.Fatal("Info against a controller that answered 302 succeeded, want a refusal")
+	}
+
+	var redirected *RedirectError
+	if !errors.As(err, &redirected) {
+		t.Fatalf("errors.As did not find *RedirectError in %v", err)
+	}
+
+	for _, want := range []string{"redirect", "was not followed", controller.URL, elsewhere.URL} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("the redirect refusal reads %q, want it to name %q", err.Error(), want)
+		}
+	}
+
+	elsewhereMu.Lock()
+	reached := elsewhereRequests
+	elsewhereMu.Unlock()
+
+	if reached != 0 {
+		t.Fatalf("the host the controller redirected to received %d requests, want none: a redirect is not followed", reached)
+	}
+
+	if controllerRequests != 1 {
+		t.Fatalf("the declared host received %d requests, want the one this test made", controllerRequests)
+	}
+}
+
+// TestARedirectToTheSameHostIsRefusedToo is the same policy with no second host: a
+// loop, a moved path and a self-redirect are all answers this package does not
+// follow, because "only the address the operator declared" is about the address and
+// not about counting hops.
+func TestARedirectToTheSameHostIsRefusedToo(t *testing.T) {
+	var requests int
+
+	controller := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		http.Redirect(w, r, "http://"+r.Host+r.URL.Path, http.StatusMovedPermanently)
+	}))
+	defer controller.Close()
+
+	_, err := client(t, controller.URL).Info(context.Background())
+
+	var redirected *RedirectError
+	if !errors.As(err, &redirected) {
+		t.Fatalf("Info against a self-redirecting controller returned %v, want *RedirectError", err)
+	}
+
+	if requests != 1 {
+		t.Fatalf("the controller answered %d requests, want one: the redirect was followed", requests)
+	}
+}

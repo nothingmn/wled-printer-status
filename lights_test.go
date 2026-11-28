@@ -83,7 +83,7 @@ func newLightsOverStore(t *testing.T, fleet *probeFleet, start storedConfig) *li
 	forgetSeen()
 
 	mux := http.NewServeMux()
-	lightsAPI{tables: tables, newLight: fleet.client, probe: time.Second}.mount(mux)
+	lightsAPI{live: noWatch(), fleet: printersAre("printer-a"), tables: tables, newLight: fleet.client, probe: time.Second}.mount(mux)
 
 	return &lightsUnderTest{mux: mux, tables: tables, dir: dir, fleet: fleet}
 }

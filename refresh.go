@@ -386,21 +386,42 @@ type refreshAnswer struct {
 // refreshNote is what the answer says beside the rows: the scope in the operator's terms, and the
 // one thing a person would otherwise have to guess at — that other segments of the same controller
 // were not touched, on purpose.
-const refreshNote = "Every binding this module drives was written from the reading taken as the sweep ran: " +
+const refreshNote = "Every binding this module drives for you was written from the reading taken as the sweep ran: " +
 	"the segment this module owns on each light, and nothing else on that controller. A light inside a moment, " +
 	"holding a state's word, being flashed or paused was left alone and is listed as such. One light is tried " +
 	"at a time, each with its own time limit, so a controller that does not answer is named rather than counted " +
 	"as refreshed."
 
-// refreshNothingNote is the answer when the module drives nothing at all, which is a fresh install
-// and not a failure: there is nothing to refresh until a printer is shown on a light.
-const refreshNothingNote = "This module is driving nothing, so there is nothing to refresh: no printer is shown on a " +
-	"light yet. Add one on this module's Bindings screen, and this button will push the picture to every light it drives."
+// refreshNothingNote is the answer when there is no binding for this caller to sweep — a fresh
+// install, and also a module whose every light is showing a printer this person may not see. It is
+// deliberately one sentence for both: an answer that said which of the two it was would be an answer
+// about somebody else's printers, and a caller with nothing of their own in this module has exactly
+// the same thing to do about it.
+const refreshNothingNote = "There is nothing to refresh for you: no light this module drives is showing a printer you may " +
+	"see. Add a binding on this module's Bindings screen, and this button will push the picture to every light it drives."
 
-// refreshAPI is the route the header's button presses. It holds nothing: the bindings it writes are
-// the watch's own published set, read at the moment of the press, because a sweep must write what
-// the process is driving now and not what it was driving when this handler was built.
-type refreshAPI struct{}
+// refreshAPI is the route the header's button presses. It holds nothing of the bindings itself: the
+// set it writes is the watch's own published one, read at the moment of the press, because a sweep
+// must write what the process is driving now and not what it was driving when this handler was
+// built. It does hold the host, because the sweep is a person's and its scope is that person's
+// printers — see drivenFor.
+type refreshAPI struct {
+	// fleet is the host's printer list, asked as the caller. It is a function for the reason the
+	// binding routes' is: the process may have no connection to the host yet.
+	fleet func() devices
+
+	// bound is how long that question may take. Zero means resolveTimeout.
+	bound time.Duration
+}
+
+// timeout is how long this surface waits for the host's answer.
+func (api refreshAPI) timeout() time.Duration {
+	if api.bound > 0 {
+		return api.bound
+	}
+
+	return resolveTimeout
+}
 
 // mountRefresh adds this route to the module's own mux.
 func (api refreshAPI) mount(mux *http.ServeMux) {
@@ -415,7 +436,15 @@ func (api refreshAPI) mount(mux *http.ServeMux) {
 // than joined, because two sweeps would be two writes per light and the answer to the second press
 // would be a mixture of both.
 func (api refreshAPI) refresh(w http.ResponseWriter, r *http.Request) {
-	driven := previewsNow()
+	// Who is asking, before anything is swept: a sweep is a write to every light it touches, so its
+	// scope is the intersection of what this module drives and what this person may see (R14). A
+	// host that cannot answer is a refusal, never the whole fleet.
+	seen, ok := seenOrRefuse(w, r, api.fleet, api.timeout())
+	if !ok {
+		return
+	}
+
+	driven := drivenFor(previewsNow(), seen)
 
 	if len(driven) == 0 {
 		answer(w, http.StatusOK, refreshAnswer{

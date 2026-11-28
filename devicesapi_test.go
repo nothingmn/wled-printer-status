@@ -246,6 +246,7 @@ func newDevicesUnderTest(t *testing.T) *devicesUnderTest {
 	mux := http.NewServeMux()
 	deviceAPI{
 		live:      watch,
+		fleet:     printersAre("printer-a"),
 		tables:    tables,
 		newDevice: func(string) (controllerConfig, error) { return light, nil },
 		clock:     func() time.Time { return *now },
