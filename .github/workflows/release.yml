@@ -46,6 +46,25 @@ jobs:
       bundle-command: cd ui && pnpm install --frozen-lockfile && pnpm run build
       bundle-output: ui/dist
       node-version: '22'
+      # The operator publishes from a phone, where the release form is painful
+      # to fill in. The notes travel with the release instead, so the GitHub
+      # body can be left empty and the marketplace still gets the changelog.
+      changelog: |
+        **WLED Printer Status** turns a WLED strip or matrix panel into a status light for the printers on your Prusa Connect server: a colour for the printer's state, a fill for its progress, and on a 256 × 64 panel a picture carrying the job's name, the percentage, the time left and when it finishes, in the time zone you set once.
+
+        **What's in this release**
+
+        - **Lights are declared in the extension's settings.** Five address slots, `light1_address` … `light5_address`, each a plain `http://` address on port 80. The module connects to nothing else.
+        - **Who may change what.** Rewriting the configuration needs the configure permission; pausing, refreshing, previewing and identifying need operate. A viewer can look, not touch.
+        - **Everything follows your own access.** Screens list only the printers your account may see, and an action on a binding, layout, pause, preview or moment belonging to a printer you cannot see is refused rather than applied.
+        - **A controller that redirects is refused**, not followed, so traffic only goes to the addresses the module declares.
+        - **The approval prompt says what leaves the machine**: the printer's name, the job's name, the percentage, the time left, the finish time, temperatures, material and layer, drawn here and sent as pixels to the light.
+
+        **Upgrading:** re-add the module so its declaration matches this release; your bindings, layouts, moments and zone are kept.
+
+        **Known limitations:** five lights, and adding one means editing the extension's settings, which restarts the module. No network discovery. No replace-a-light flow. Restoring a saved light state has never run against real hardware. The lit-pixel count reports percent-of-area rather than counted pixels. Pause is keyed to the printer. Filament and errors share one attention colour. Snapshots are never pruned.
+
+        Bugs and requests: https://github.com/nothingmn/wled-printer-status/issues
     # The environment `release` holds PRUSA_CONNECT_EXTENSION_SIGNING_KEY, and
     # the builder runs the publish job in it. This job does not name the
     # environment itself, because the builder sets it.
