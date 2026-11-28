@@ -126,7 +126,7 @@ import (
 // manifest's, and the host holds the two to each other.
 const (
 	name    = "wled-printer-status"
-	release = extension.Version("0.9.1")
+	release = extension.Version("0.9.2")
 
 	// repository is where this module's source lives. It is published with the build facts rather
 	// than written into the browser bundle, so the one address a screen links to comes off the
@@ -894,6 +894,10 @@ type devices interface {
 //
 // A name two printers answer to is refused for the same reason, and the refusal
 // says to use the id.
+//
+// This is the driver's own resolution: it reads the fleet as this module, because the
+// set a watch runs is the operator's configuration and not anybody's request. A
+// request resolves through resolvePrinterFor instead.
 func resolvePrinter(ctx context.Context, fleet devices, setting string) (string, error) {
 	wanted := strings.TrimSpace(setting)
 
@@ -915,6 +919,58 @@ func resolvePrinter(ctx context.Context, fleet devices, setting string) (string,
 		}
 	}
 
+	return printerAmong(page, wanted, "in this instance")
+}
+
+// resolvePrinterFor is resolvePrinter for a request: the one device id the caller may act on for
+// what they named, and a refusal for everything else.
+//
+// The whole difference is which fleet is read. resolvePrinter asks for this module's own list — no
+// Principal — and that is right for the driver, whose set is the operator's configuration. A
+// request is a person's, so the host is asked which printers that person may see, and a printer
+// outside the answer is refused rather than resolved: naming a printer must be neither a way to
+// bind one the caller cannot watch nor a way to learn that it exists. A request the host attributed
+// to nobody resolves nothing at all.
+func resolvePrinterFor(ctx context.Context, fleet devices, setting, person string) (string, error) {
+	wanted := strings.TrimSpace(setting)
+
+	if person == "" {
+		return "", fmt.Errorf("%w, so no printer was resolved and nothing was changed", errNoCaller)
+	}
+
+	if fleet == nil {
+		return "", errors.New("this process has no connection to the host yet, so no printer list can be read")
+	}
+
+	page, err := fleet.List(ctx, deviceapi.ListParams{
+		// The person, never empty: an empty principal is this module asking for its own work, and
+		// its own work is not a request from somebody else. See visible.go.
+		Principal: person,
+		Limit:     deviceapi.MaxPageLimit,
+	})
+	if err != nil {
+		return "", fmt.Errorf(
+			"ask the host which printers you may see: %w. Nothing was changed", err)
+	}
+
+	id, err := printerAmong(page, wanted, "you may see")
+	if err != nil {
+		return "", fmt.Errorf(
+			"%w. GET /printers lists the printers this module may act on for you: take the device id "+
+				"from there, or ask whoever administers this server to share the printer", err)
+	}
+
+	return id, nil
+}
+
+// printerAmong is the one device id one list holds for what was named: by id first, then by the
+// name an operator gave the machine, in whatever case it was typed.
+//
+// `among` completes the two refusals — "no printer <among> is called …", "<n> printers <among> are
+// called …" — so that a setting written in the extension's own settings and a request made by a
+// person say which list they searched. A name two printers answer to is refused, and so is a name
+// none of them carries; the refusals say what to write instead.
+func printerAmong(page deviceapi.Page, wanted, among string) (string, error) {
 	for _, device := range page.Items {
 		if device.ID == wanted {
 			return device.ID, nil
@@ -935,14 +991,14 @@ func resolvePrinter(ctx context.Context, fleet devices, setting string) (string,
 	case 0:
 		if page.Total > len(page.Items) {
 			return "", fmt.Errorf(
-				"no printer among the first %d of %d is called %q; narrow it with the device id",
-				len(page.Items), page.Total, wanted)
+				"no printer among the first %d of %d %s is called %q; narrow it with the device id",
+				len(page.Items), page.Total, among, wanted)
 		}
 
-		return "", fmt.Errorf("no printer in this instance is called %q", wanted)
+		return "", fmt.Errorf("no printer %s is called %q", among, wanted)
 	default:
-		return "", fmt.Errorf("%d printers are called %q; name the one to watch by its device id",
-			len(named), wanted)
+		return "", fmt.Errorf("%d printers %s are called %q; name the one to watch by its device id",
+			len(named), among, wanted)
 	}
 }
 
@@ -1032,12 +1088,27 @@ func statusRoute(host func() devices) http.HandlerFunc {
 }
 
 func routes() http.Handler {
+	return routesOver(nil)
+}
+
+// routesOver is the module's own surface, with the printer list it reads.
+//
+// host is nil for the process: the routes then read the fleet the session gave this build, which is
+// what every route that names a printer asks. A caller supplies one when the surface has to be
+// exercised without a session — the permission sweep in access_test is the one case, because every
+// route that changes something now reads the caller's printers before it acts, and a module with no
+// host refuses that question rather than widening.
+func routesOver(host func() devices) http.Handler {
 	mux := http.NewServeMux()
 
 	// The host's printer list, as the routes read it. It is a function rather than a value because
 	// this process has no connection to the host when this handler is built in a test, and the
 	// honest answer then is that the printer list cannot be read.
 	held := func() devices {
+		if host != nil {
+			return host()
+		}
+
 		if fleet == nil {
 			return nil
 		}

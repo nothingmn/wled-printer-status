@@ -190,6 +190,35 @@ func bindingNotFound(id string) *fault.Fault {
 		With(fault.StringParam("binding", strings.TrimSpace(id)))
 }
 
+// bindingForWrite is the binding a write names, on the caller's own set, and the refusal when there
+// is none: a binding whose printer this person may not see is answered exactly as a name this
+// module does not drive, so that a write cannot confirm that somebody else's printer is shown here.
+//
+// It writes the refusal itself, which is why a caller returns on false rather than asking why. The
+// set it resolves against is the caller's, and the running set is not consulted for it — the same
+// answer a read gives, from the same place. See visible.go and visibleSet.
+func (api tableAPI) bindingForWrite(w http.ResponseWriter, r *http.Request) (visible, binding, controllerAnswer, bool) {
+	seen, set, ok := api.visibleSet(w, r)
+	if !ok {
+		return visible{}, binding{}, controllerAnswer{}, false
+	}
+
+	found, light, held, err := api.bindingAndLight(set, r.PathValue("id"))
+	if err != nil {
+		refuse(w, r, BindingRefused.New(err.Error()))
+
+		return visible{}, binding{}, controllerAnswer{}, false
+	}
+
+	if !held {
+		refuse(w, r, bindingNotFound(r.PathValue("id")))
+
+		return visible{}, binding{}, controllerAnswer{}, false
+	}
+
+	return seen, found, light, true
+}
+
 // ---------------------------------------------------------------------------------------------
 // The layout
 // ---------------------------------------------------------------------------------------------
@@ -370,16 +399,10 @@ func (api tableAPI) readLayout(w http.ResponseWriter, r *http.Request) {
 // for the reason setState replaces a state's: a route that merged would have to guess, for every
 // absent field, whether the caller meant "leave it" or "clear it".
 func (api tableAPI) updateLayout(w http.ResponseWriter, r *http.Request) {
-	found, light, ok, err := api.bindingAndLight(api.live.set(), r.PathValue("id"))
-	if err != nil {
-		refuse(w, r, BindingRefused.New(err.Error()))
-
-		return
-	}
-
+	// The binding has to be one the caller may see, and its printer is resolved as the caller: a
+	// layout for a printer this person cannot see is a row that would tell them it is shown here.
+	_, found, light, ok := api.bindingForWrite(w, r)
 	if !ok {
-		refuse(w, r, bindingNotFound(r.PathValue("id")))
-
 		return
 	}
 
@@ -425,22 +448,14 @@ func (api tableAPI) updateLayout(w http.ResponseWriter, r *http.Request) {
 // already composing with, because a screen distinguishing "already at the default" from "no such
 // binding" needs those to be different answers.
 func (api tableAPI) deleteLayout(w http.ResponseWriter, r *http.Request) {
-	found, light, ok, err := api.bindingAndLight(api.live.set(), r.PathValue("id"))
-	if err != nil {
-		refuse(w, r, BindingRefused.New(err.Error()))
-
-		return
-	}
-
+	_, found, light, ok := api.bindingForWrite(w, r)
 	if !ok {
-		refuse(w, r, bindingNotFound(r.PathValue("id")))
-
 		return
 	}
 
 	var removed bool
 
-	if _, err = api.tables.revise(func(config *storedConfig) {
+	if _, err := api.tables.revise(func(config *storedConfig) {
 		removed = withoutLayout(config, found.ID)
 	}); err != nil {
 		refuse(w, r, StoreUnavailable.New(err.Error()))
@@ -920,7 +935,18 @@ func (sent pauseRequest) pause(scope, printer string, now time.Time) (storedPaus
 
 // readPause is GET /pause: every pause there is, whether it is in force, why, and when it ends — and
 // what each binding's fate would be, which is where the borrowed-zone exception is visible.
+//
+// It is a read about printers, so it answers for the caller: `bindings` is narrowed to the bindings
+// whose printer this person may see, and `pauses` keeps the global pause — which is about this
+// module and every light on it, and so is everybody's — while dropping every binding's pause on a
+// printer they may not see. A pause row names its printer, so a row kept for somebody else's
+// machine would be that machine's existence in the answer.
 func (api tableAPI) readPause(w http.ResponseWriter, r *http.Request) {
+	seen, set, ok := api.visibleSet(w, r)
+	if !ok {
+		return
+	}
+
 	config, available, err := api.document()
 	if err != nil {
 		refuse(w, r, StoreUnavailable.New(err.Error()))
@@ -928,16 +954,24 @@ func (api tableAPI) readPause(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rows, err := pauseRows(config)
+	stored, err := pauseRows(config)
 	if err != nil {
 		refuse(w, r, StoreUnavailable.New("this module's configuration store cannot be acted on: "+err.Error()))
 
 		return
 	}
 
-	now := api.now()
+	rows := make([]storedPause, 0, len(stored))
 
-	set := api.live.set()
+	for _, one := range stored {
+		// The global pause stays whatever the caller may see; a binding's pause is about one
+		// printer, and this read is about theirs.
+		if one.Scope != pauseOnBinding || seen.has(one.Printer) {
+			rows = append(rows, one)
+		}
+	}
+
+	now := api.now()
 
 	lights, err := controllersOf(set)
 	if err != nil {
@@ -1035,16 +1069,10 @@ func (api tableAPI) setGlobalPause(w http.ResponseWriter, r *http.Request) {
 // setBindingPause is PUT /bindings/{id}/pause: one binding paused, and the rest of the module left
 // alone.
 func (api tableAPI) setBindingPause(w http.ResponseWriter, r *http.Request) {
-	found, _, ok, err := api.bindingAndLight(api.live.set(), r.PathValue("id"))
-	if err != nil {
-		refuse(w, r, BindingRefused.New(err.Error()))
-
-		return
-	}
-
+	// A pause is a fact about a printer, so the binding is resolved as the caller: one this person
+	// may not see is a name this module does not drive, and nothing is written.
+	_, found, _, ok := api.bindingForWrite(w, r)
 	if !ok {
-		refuse(w, r, bindingNotFound(r.PathValue("id")))
-
 		return
 	}
 
@@ -1105,16 +1133,8 @@ func (api tableAPI) clearGlobalPause(w http.ResponseWriter, r *http.Request) {
 
 // clearBindingPause is DELETE /bindings/{id}/pause: one binding's own pause, taken out.
 func (api tableAPI) clearBindingPause(w http.ResponseWriter, r *http.Request) {
-	found, _, ok, err := api.bindingAndLight(api.live.set(), r.PathValue("id"))
-	if err != nil {
-		refuse(w, r, BindingRefused.New(err.Error()))
-
-		return
-	}
-
+	_, found, _, ok := api.bindingForWrite(w, r)
 	if !ok {
-		refuse(w, r, bindingNotFound(r.PathValue("id")))
-
 		return
 	}
 

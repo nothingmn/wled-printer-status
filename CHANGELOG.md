@@ -10,6 +10,31 @@ refusal. Name the route and the setting key, never a function or a file.
 A change that has landed but has not been released sits under `Unreleased` at
 the top, and `version:` in `module.yaml` is the newest released heading below it.
 
+## 0.9.2 — 2026-11-28
+
+**The writes now resolve the printer as the caller, and the two answers that listed bindings no longer name
+one they cannot see.** This is a fix, under the same declaration: the five light slots, the five egress
+entries and the two ports are unchanged, and what changes in `module.yaml` is the sentence saying what
+crosses. 0.9.1 stopped the reads from answering another person's printer; these are the routes that still
+did, one by reading it back and one by letting a caller configure a printer they could not see.
+
+- **`GET /pause` answers the caller's own printers.** `bindings` is narrowed to the bindings whose printer
+  this person may see, and `pauses` keeps the global pause — that one is about this module and every light on
+  it — while a binding's own pause on a printer they may not see is not in the answer at all.
+- **`DELETE /bindings/{id}` answers only the bindings the caller may see.** `remaining` is the set that is
+  left, narrowed the same way, with a `count` beside it, and its rows now carry the printer's name.
+- **`POST /bindings` resolves the printer as the caller.** A printer outside the caller's list is refused
+  with a sentence naming the list to read, and nothing is written: binding a printer is not a way to find out
+  that it exists, nor a way to watch one that was never shared.
+- **A change to a binding, a layout, a pause or a moment of a printer the caller may not see is refused.** A
+  `PUT` or `DELETE` on a binding or its layout or its pause, and on a moment of a light that serves only other
+  people's printers, answers `BINDING_NOT_FOUND` or `CONTROLLER_NOT_FOUND` — the same answer a name this
+  module does not drive gets — and leaves the store and the light exactly as they were.
+- **`module.yaml`'s `sends` says what a panel picture carries.** Every one of the five entries now reads the
+  same: the printer's name, the job's name, the percentage, the time left, the finish time, temperatures,
+  material and layer, drawn here and sent as pixels, with the state write on port 80 and the pixels over DDP
+  on 4048.
+
 ## 0.9.1 — 2026-11-27
 
 **Every read route now asks the server which printers the person making the request may see, and answers

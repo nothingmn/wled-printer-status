@@ -132,6 +132,22 @@ func (v visible) namedAmong(names []string) []string {
 	return out
 }
 
+// bindingNamed is the binding of a set that a request names, or false — and false for both a name
+// the set does not hold and a binding whose printer this person may not see.
+//
+// The two are deliberately one answer. A write that answered "you may not" for the second would be
+// a write that confirmed somebody else's printer is shown somewhere on this module, which is the
+// fact the reads keep out of their answers by reporting it as a name they do not drive. See
+// bindingNotFound.
+func (v visible) bindingNamed(set bindings, name string) (binding, bool) {
+	found, held := set.find(name)
+	if !held || !v.has(found.DeviceID) {
+		return binding{}, false
+	}
+
+	return found, true
+}
+
 // publishedFor is the frames the watch published, narrowed to the printers the caller may see.
 //
 // A published frame names its printer, so a frame for a printer this person may not see is a row

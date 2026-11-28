@@ -197,11 +197,20 @@ func mutatingPaths(t *testing.T) map[string]string {
 }
 
 // submit sends one request at the module's own routes and answers what came back.
+//
+// The mux is handed a host, because every route that changes something reads the caller's printers
+// before it acts: a module with no session refuses that question with ACCESS_UNKNOWN, which a sweep
+// about permissions would read as a refusal of the permission. The host answers with no printer at
+// all, which is the smallest fleet a caller can have — and a caller who may see none of this
+// module's printers still gets past the permission question, which is the one thing read here.
 func submit(t *testing.T, request *http.Request) *httptest.ResponseRecorder {
 	t.Helper()
 
+	// No kept visibility answer survives from an earlier request in another test.
+	forgetSeen()
+
 	recorder := httptest.NewRecorder()
-	routes().ServeHTTP(recorder, request)
+	routesOver(func() devices { return &hostOf{} }).ServeHTTP(recorder, request)
 
 	return recorder
 }

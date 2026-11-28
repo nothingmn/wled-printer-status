@@ -41,7 +41,6 @@ import (
 	"time"
 
 	"github.com/prusa3d/prusa-connect/sdk/fault"
-	"github.com/prusa3d/prusa-connect/sdk/routesapi"
 )
 
 // The notes every write on these routes carries, because the two things a caller must not be
@@ -1129,7 +1128,15 @@ func printerBindingOn(set bindings, light controllerAnswer, deviceID string) (bi
 // standing in front of it with a phone. A preset name is therefore accepted as written — see
 // momenttable.go.
 func (api tableAPI) updateMoment(w http.ResponseWriter, r *http.Request) {
-	light, found, err := api.lightOf(r.PathValue("light"), api.live.set())
+	// The light is resolved from the caller's own bindings: a light this module drives only for
+	// printers this person may not see is a light it does not drive for them, and a moment's row
+	// is a fact about a printer. See visibleSet.
+	seen, set, ok := api.visibleSet(w, r)
+	if !ok {
+		return
+	}
+
+	light, found, err := api.lightOf(r.PathValue("light"), set)
 	if err != nil {
 		refuse(w, r, BindingRefused.New(err.Error()))
 
@@ -1137,7 +1144,7 @@ func (api tableAPI) updateMoment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !found {
-		refuse(w, r, api.unknownLight(r.PathValue("light"), api.live.set()))
+		refuse(w, r, api.unknownLight(r.PathValue("light"), set))
 
 		return
 	}
@@ -1187,14 +1194,14 @@ func (api tableAPI) updateMoment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	names, _ := printerNames(r.Context(), api.fleet(), routesapi.PrincipalOf(r), api.timeout())
-
-	held, _ := printerBindingOn(api.live.set(), light, printer.DeviceID)
+	// The names and the segment come from the one read this route already made for the caller, so
+	// the answer cannot describe a printer the caller may not see.
+	held, _ := printerBindingOn(set, light, printer.DeviceID)
 
 	answer(w, http.StatusOK, map[string]any{
 		"light": light.Name,
 		"moment": momentEntryAnswerOf(
-			momentRowOn{definition: definition, entry: one, stored: true}, held, names),
+			momentRowOn{definition: definition, entry: one, stored: true}, held, namesOf(seen)),
 		"applied":   true,
 		"persisted": true,
 		"note":      persistedNote + " " + momentsFiredNote,
@@ -1208,7 +1215,12 @@ func (api tableAPI) updateMoment(w http.ResponseWriter, r *http.Request) {
 // carries the light and the moment; and because a DELETE body is the one part of HTTP a proxy may
 // drop. Absent, it is the light's only printer when the light carries one — see printerOn.
 func (api tableAPI) deleteMoment(w http.ResponseWriter, r *http.Request) {
-	light, found, err := api.lightOf(r.PathValue("light"), api.live.set())
+	seen, set, ok := api.visibleSet(w, r)
+	if !ok {
+		return
+	}
+
+	light, found, err := api.lightOf(r.PathValue("light"), set)
 	if err != nil {
 		refuse(w, r, BindingRefused.New(err.Error()))
 
@@ -1216,7 +1228,7 @@ func (api tableAPI) deleteMoment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !found {
-		refuse(w, r, api.unknownLight(r.PathValue("light"), api.live.set()))
+		refuse(w, r, api.unknownLight(r.PathValue("light"), set))
 
 		return
 	}
@@ -1247,14 +1259,12 @@ func (api tableAPI) deleteMoment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	names, _ := printerNames(r.Context(), api.fleet(), routesapi.PrincipalOf(r), api.timeout())
-
-	held, _ := printerBindingOn(api.live.set(), light, printer.DeviceID)
+	held, _ := printerBindingOn(set, light, printer.DeviceID)
 
 	answer(w, http.StatusOK, map[string]any{
 		"light": light.Name,
 		"moment": momentEntryAnswerOf(
-			momentRowOn{definition: definition, entry: momentDefault(definition.id)}, held, names),
+			momentRowOn{definition: definition, entry: momentDefault(definition.id)}, held, namesOf(seen)),
 		"removed":   removed,
 		"persisted": true,
 		"note":      persistedNote,

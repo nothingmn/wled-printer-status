@@ -301,9 +301,12 @@ func TestAddingABindingRefusesWhatTheRulesRefuse(t *testing.T) {
 			want: "a whole controller leaves no segment for anything else",
 		},
 		{
-			name: "a printer the host does not hold",
+			// The sentence is the caller's list and not the server's, because the printer is
+			// resolved for the person making the request: a name outside it is refused as one they
+			// may not see, whether it exists or not. See resolvePrinterFor.
+			name: "a printer the caller may not see",
 			body: `{"printer": "Ghost", "controller": "http://10.0.0.136"}`,
-			want: "no printer in this instance is called",
+			want: "no printer you may see is called",
 		},
 		{
 			name: "a controller that is not one",

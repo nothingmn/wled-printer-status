@@ -444,10 +444,14 @@ func readBindingRequest(r *http.Request) (bindingRequest, error) {
 	return sent, nil
 }
 
-// resolveName is the device id the host holds for what the request named, refusing a printer
-// this host does not hold. It is what makes the device id in a text field a choice: a caller
-// reads GET /printers, and the id it carries is one this call will accept.
-func (api bindingAPI) resolveName(ctx context.Context, named string) (string, error) {
+// resolveName is the device id the host holds for what the request named, refusing a printer this
+// caller may not see. It is what makes the device id in a text field a choice: a caller reads
+// GET /printers, and the id it carries is one this call will accept.
+//
+// The question is asked for the person making the request and not for this module — see
+// resolvePrinterFor — so a printer the caller cannot see is refused here, before any change is
+// taken, rather than resolved and bound.
+func (api bindingAPI) resolveName(ctx context.Context, named, person string) (string, error) {
 	if strings.TrimSpace(named) == "" {
 		return "", errors.New("no printer: write the device id from GET /printers, or the name an operator gave the machine")
 	}
@@ -460,7 +464,32 @@ func (api bindingAPI) resolveName(ctx context.Context, named string) (string, er
 	reading, cancel := context.WithTimeout(ctx, api.timeout())
 	defer cancel()
 
-	return resolvePrinter(reading, fleet, named)
+	return resolvePrinterFor(reading, fleet, named, person)
+}
+
+// bindingToChange is the binding a PUT or a DELETE on these routes names, and the caller's own
+// printers, refusing both a name this module does not drive and a binding whose printer this
+// caller may not see — the second answered exactly as the first, so that a write cannot confirm
+// that somebody else's printer is shown here.
+//
+// The check comes before the body is read, for the reason readBinding answers before it looks at
+// anything: the answer about a binding is the same answer whatever the body says.
+func (api bindingAPI) bindingToChange(w http.ResponseWriter, r *http.Request) (visible, binding, bool) {
+	seen, ok := seenOrRefuse(w, r, api.fleet, api.timeout())
+	if !ok {
+		return visible{}, binding{}, false
+	}
+
+	found, held := seen.bindingNamed(api.live.set(), r.PathValue("id"))
+	if !held {
+		refuse(w, r, BindingNotFound.New(
+			"This module drives no binding of that name. Read GET /bindings for the ones it does.").
+			With(fault.StringParam("binding", r.PathValue("id"))))
+
+		return visible{}, binding{}, false
+	}
+
+	return seen, found, true
 }
 
 // toSetting turns one request into the binding it asks for, with the defaults the manifest
@@ -518,7 +547,7 @@ func (api bindingAPI) createBinding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	deviceID, err := api.resolveName(r.Context(), asked.Printer)
+	deviceID, err := api.resolveName(r.Context(), asked.Printer, routesapi.PrincipalOf(r))
 	if err != nil {
 		refuse(w, r, BindingRefused.New(err.Error()))
 
@@ -572,6 +601,13 @@ func (api bindingAPI) createBinding(w http.ResponseWriter, r *http.Request) {
 func (api bindingAPI) updateBinding(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
+	// The binding a caller changes has to be one they may see, and a binding of somebody else's
+	// printer is answered as a name this module does not drive. Nothing is read or written before
+	// this, so a refused change leaves the store and the light exactly as they were.
+	if _, _, ok := api.bindingToChange(w, r); !ok {
+		return
+	}
+
 	asked, err := readBindingRequest(r)
 	if err != nil {
 		refuse(w, r, BindingBodyInvalid.New(err.Error()))
@@ -599,7 +635,7 @@ func (api bindingAPI) updateBinding(w http.ResponseWriter, r *http.Request) {
 	var named string
 
 	if wanted := strings.TrimSpace(asked.Printer); wanted != "" {
-		named, err = api.resolveName(r.Context(), wanted)
+		named, err = api.resolveName(r.Context(), wanted, routesapi.PrincipalOf(r))
 		if err != nil {
 			refuse(w, r, BindingRefused.New(err.Error()))
 
@@ -656,6 +692,14 @@ func (api bindingAPI) updateBinding(w http.ResponseWriter, r *http.Request) {
 func (api bindingAPI) deleteBinding(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 
+	// A binding of a printer this caller may not see is a name this module does not drive, and the
+	// check comes before the store is touched: nothing is deleted, and the answer says nothing
+	// about the printer.
+	seen, _, ok := api.bindingToChange(w, r)
+	if !ok {
+		return
+	}
+
 	var left bindings
 
 	_, err := api.live.reviseStored(api.watchContext(), func(current bindings) (bindings, error) {
@@ -674,9 +718,14 @@ func (api bindingAPI) deleteBinding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// What is left is what the caller may see of what is left: the set a delete answers with is a
+	// list of bindings, and a list of bindings is a list of printers. See visible.go.
+	rest := seen.only(left)
+
 	answer(w, http.StatusOK, map[string]any{
 		"deleted":   id,
-		"remaining": answersOf(left, nil),
+		"remaining": answersOf(rest, namesOf(seen)),
+		"count":     len(rest),
 		"applied":   true,
 		"driving":   len(left) > 0,
 		"persisted": true,
