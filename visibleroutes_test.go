@@ -325,32 +325,60 @@ func TestARestoreOnALightTheCallerCannotSeeIsRefusedAndDialsNothing(t *testing.T
 	}
 }
 
-// TestTheIgnoreRefusalNamesNoInvisibleBinding is the refusal as the caller: a light in use cannot be
-// ignored, and the sentence that says so names the bindings this person may see and no others — so
-// the refusal is not a list of somebody else's device ids.
-func TestTheIgnoreRefusalNamesNoInvisibleBinding(t *testing.T) {
+// TestTheIgnoreRouteAnswersAnInvisibleLightAsAnUnknownOne is F2 closed. The ignore routes resolve a
+// light from this module's own store, and resolving it there alone re-opened the distinction GET
+// /lights was taught to hide (R9): a light whose every printer is somebody else's answered 409 with
+// "it is shown by a binding", where a name nobody knows answers 404 — so one guess at a time the
+// route listed who else is on this module. The two answers are one answer now: the same status, the
+// same code, the same sentence, and nothing written.
+func TestTheIgnoreRouteAnswersAnInvisibleLightAsAnUnknownOne(t *testing.T) {
 	surface := newVisibilitySurface(t)
 
-	status, refused := surface.send(t, who, http.MethodPost, "/lights/10.0.0.253/ignore", "")
-	if status != http.StatusConflict {
-		t.Fatalf("ignoring a light that serves only another person's printer answered %d, want %d: %v",
-			status, http.StatusConflict, refused)
+	for _, method := range []string{http.MethodPost, http.MethodDelete} {
+		invisibleStatus, invisible := surface.send(t, who, method, "/lights/10.0.0.253/ignore", "")
+		unknownStatus, unknown := surface.send(t, who, method, "/lights/10.0.0.9/ignore", "")
+
+		if invisibleStatus != http.StatusNotFound {
+			t.Fatalf("%s on a light that serves only another person's printer answered %d, want %d: %v",
+				method, invisibleStatus, http.StatusNotFound, invisible)
+		}
+
+		if got := codeOf(t, invisible); got != LightNotFound.Code().String() {
+			t.Fatalf("%s carries %q, want %q: %v", method, got, LightNotFound.Code().String(), invisible)
+		}
+
+		// One answer, in the shape a reader compares: the two sentences are the same sentence with the
+		// name the caller typed substituted, because that name is their own input and not this
+		// module's answer about somebody else's light.
+		invisibleSaid := strings.ReplaceAll(detailOf(t, invisible), "10.0.0.253", "a name")
+		unknownSaid := strings.ReplaceAll(detailOf(t, unknown), "10.0.0.9", "a name")
+
+		if invisibleStatus != unknownStatus || invisibleSaid != unknownSaid {
+			t.Fatalf("%s answers %d %q for a light whose printers are somebody else's, and %d %q for a name "+
+				"nobody knows: the two must be one answer, or the route tells a caller that somebody else's "+
+				"printer is on that light",
+				method, invisibleStatus, detailOf(t, invisible), unknownStatus, detailOf(t, unknown))
+		}
+
+		if strings.Contains(detailOf(t, invisible), "printer-b") {
+			t.Fatalf("%s named the other person's binding: %q", method, detailOf(t, invisible))
+		}
 	}
 
-	if got := codeOf(t, refused); got != LightRefused.Code().String() {
-		t.Fatalf("the refusal carries %q, want %q: %v", got, LightRefused.Code().String(), refused)
+	// Nothing was written: the light is exactly as the store held it.
+	config, err := surface.tables.load()
+	if err != nil {
+		t.Fatalf("read the fixture's store back: %v", err)
 	}
 
-	detail := detailOf(t, refused)
-	if strings.Contains(detail, "printer-b") {
-		t.Fatalf("the refusal named the other person's binding: %q", detail)
+	for _, light := range config.Lights {
+		if light.Ignored && lightKey(light.Address) == "10.0.0.253" {
+			t.Fatalf("a refused ignore wrote the light's row: %+v", light)
+		}
 	}
 
-	if !strings.Contains(detail, "cannot be ignored") {
-		t.Fatalf("the refusal reads %q, and it has to say the light cannot be ignored", detail)
-	}
-
-	// The control: a binding the caller may see is still named, because it is theirs to read.
+	// The control: the caller's own light is still in use, and still refused as such with the
+	// binding this caller may read named in the sentence.
 	status, own := surface.send(t, who, http.MethodPost, "/lights/10.0.0.136/ignore", "")
 	if status != http.StatusConflict {
 		t.Fatalf("ignoring the light the caller's own printer is on answered %d, want %d: %v",
@@ -359,6 +387,201 @@ func TestTheIgnoreRefusalNamesNoInvisibleBinding(t *testing.T) {
 
 	if !strings.Contains(detailOf(t, own), "printer-a") {
 		t.Fatalf("the refusal reads %q, and it has to name the binding this caller may see", detailOf(t, own))
+	}
+}
+
+// previewFixture offers two lights to the preview routes and answers the mux the process serves:
+// printer-a on 10.0.0.136 is this test's caller's, printer-b on 10.0.0.253 is the other person's.
+//
+// Neither writer is running, and each is asked for the geometry its panel reports, so a preview that
+// got as far as the writer is a preview stored in that writer's own slot (fired) rather than a
+// refusal about geometry. A route that reached the wrong light therefore shows up in the fixture
+// rather than in a log.
+type previewFixture struct {
+	mux         http.Handler
+	ours        *writer
+	oursLight   *panelStrip
+	theirs      *writer
+	theirsLight *panelStrip
+}
+
+// newPreviewFixture is the fixture over twoOwners' printers, one light each.
+func newPreviewFixture(t *testing.T) *previewFixture {
+	t.Helper()
+
+	forgetSeen()
+	forgetPreview()
+
+	t.Cleanup(func() {
+		forgetSeen()
+		forgetPreview()
+	})
+
+	_, host := twoOwners()
+
+	fixture := &previewFixture{oursLight: newPanelStrip(), theirsLight: newPanelStrip()}
+
+	fixture.ours = newWriter(fixture.oursLight, 128, quiet)
+	fixture.ours.where = "http://10.0.0.136"
+	fixture.ours.setPanel(fixture.oursLight.info)
+
+	fixture.theirs = newWriter(fixture.theirsLight, 128, quiet)
+	fixture.theirs.where = "http://10.0.0.253"
+	fixture.theirs.setPanel(fixture.theirsLight.info)
+
+	offerPreviews([]*previewTarget{
+		{pen: fixture.ours, printer: "printer-a", light: "10.0.0.136", where: "http://10.0.0.136",
+			segment: -1, whole: true},
+		{pen: fixture.theirs, printer: "printer-b", light: "10.0.0.253", where: "http://10.0.0.253",
+			segment: -1, whole: true},
+	})
+
+	fixture.mux = routesOver(func() devices { return host })
+
+	return fixture
+}
+
+// send runs one preview request as one person.
+func (f *previewFixture) send(t *testing.T, person, path string) (int, map[string]any) {
+	t.Helper()
+
+	recorder := httptest.NewRecorder()
+	f.mux.ServeHTTP(recorder, requestAs(t, person, http.MethodPost, path))
+
+	var answer map[string]any
+	if raw := recorder.Body.Bytes(); len(raw) > 0 {
+		if err := json.Unmarshal(raw, &answer); err != nil {
+			t.Fatalf("POST %s answered something that is not JSON: %v (%s)", path, err, raw)
+		}
+	}
+
+	return recorder.Code, answer
+}
+
+// TestAPreviewNamingAnInvisiblePrintersLightIsRefusedAndDialsNothing is R14 on the preview routes —
+// the finding that the three of them and the finished word took no principal at all, so a caller
+// could put a picture on another person's panel for up to five minutes and the answer would name the
+// controller it went to.
+//
+// The request names the other person's light on every preview route. Each one is refused as a light
+// this module drives nothing of that the caller may see — the code, the status and the shape an
+// unknown name gets — the sentence lists only the caller's own light, and nothing reached the
+// writer or the controller: the event slot is empty and the panel was written nothing.
+func TestAPreviewNamingAnInvisiblePrintersLightIsRefusedAndDialsNothing(t *testing.T) {
+	fixture := newPreviewFixture(t)
+
+	for _, path := range []string{
+		"/preview-finished?light=10.0.0.253",
+		"/preview-frame?percent=41&light=10.0.0.253",
+		"/preview-pattern?pattern=solid&light=10.0.0.253",
+	} {
+		t.Run(path, func(t *testing.T) {
+			fixture.theirs.fired.Store(nil)
+
+			status, answer := fixture.send(t, who, path)
+			if status != http.StatusNotFound {
+				t.Fatalf("POST %s as %s answered %d, want %d for another person's light: %v",
+					path, who, status, http.StatusNotFound, answer)
+			}
+
+			if got := codeOf(t, answer); got != ControllerNotFound.Code().String() {
+				t.Fatalf("POST %s carries %q, want %q: %v", path, got, ControllerNotFound.Code().String(), answer)
+			}
+
+			detail := detailOf(t, answer)
+			if !strings.Contains(detail, "10.0.0.136") {
+				t.Fatalf("the refusal reads %q, want it to name the light this caller may see", detail)
+			}
+
+			if strings.Contains(detail, "printer-b") {
+				t.Fatalf("the refusal named the other person's printer: %q", detail)
+			}
+
+			if fired := fixture.theirs.fired.Load(); fired != nil {
+				t.Fatalf("POST %s stored the %q event on another person's light: the refusal has to happen "+
+					"before anything reaches the writer", path, fired.label())
+			}
+
+			if wrote := fixture.theirsLight.wrote(); wrote != 0 {
+				t.Fatalf("POST %s wrote %d requests to another person's controller", path, wrote)
+			}
+
+			if fired := fixture.ours.fired.Load(); fired != nil {
+				t.Fatalf("POST %s that named another person's light also fired on the caller's own: %q",
+					path, fired.label())
+			}
+		})
+	}
+}
+
+// TestThePreviewAnswerNamesOnlyTheCallersOwnLights is the other half: a preview with no light named
+// is answered for the caller's own printers and no others, and a caller who may see none of this
+// module's lights is told there is nothing to preview rather than handed somebody else's.
+func TestThePreviewAnswerNamesOnlyTheCallersOwnLights(t *testing.T) {
+	fixture := newPreviewFixture(t)
+
+	// The first caller's light, and only it: neither the other person's controller nor their printer
+	// is anywhere in the answer.
+	status, answer := fixture.send(t, who, "/preview-pattern?pattern=solid")
+	if status != http.StatusAccepted {
+		t.Fatalf("POST /preview-pattern answered %d as %s, want %d: %v", status, who, http.StatusAccepted, answer)
+	}
+
+	raw, _ := json.Marshal(answer)
+	if strings.Contains(string(raw), "10.0.0.253") || strings.Contains(string(raw), "printer-b") {
+		t.Fatalf("the answer to %s names the other person's light or printer: %s", who, raw)
+	}
+
+	if count, _ := answer["count"].(float64); int(count) != 1 {
+		t.Fatalf("the answer covers %v lights for %s, want their one: %v", answer["count"], who, answer)
+	}
+
+	if got, _ := answer["controller"].(string); got != "http://10.0.0.136" {
+		t.Fatalf("the answer names %q as the controller it painted, want the caller's own", got)
+	}
+
+	if fired := fixture.theirs.fired.Load(); fired != nil {
+		t.Fatalf("a preview for %s stored an event on another person's light: %q", who, fired.label())
+	}
+
+	// And the other person gets the other light, which is the control: the scope is a filter and not
+	// a refusal of everything.
+	status, answer = fixture.send(t, other, "/preview-pattern?pattern=solid")
+	if status != http.StatusAccepted {
+		t.Fatalf("POST /preview-pattern answered %d as %s, want %d: %v", status, other, http.StatusAccepted, answer)
+	}
+
+	raw, _ = json.Marshal(answer)
+	if strings.Contains(string(raw), "10.0.0.136") || strings.Contains(string(raw), "printer-a") {
+		t.Fatalf("the answer to %s names the first person's light or printer: %s", other, raw)
+	}
+
+	// A caller who may see none of these printers is answered the sentence that says so, and it is a
+	// sentence about their own view and not about whose lights exist.
+	status, answer = fixture.send(t, "user:stranger", "/preview-pattern?pattern=solid")
+	if status != http.StatusServiceUnavailable {
+		t.Fatalf("a preview from a caller who may see no printer answered %d, want %d: %v",
+			status, http.StatusServiceUnavailable, answer)
+	}
+
+	if got := codeOf(t, answer); got != PreviewNotRunning.Code().String() {
+		t.Fatalf("the refusal carries %q, want %q: %v", got, PreviewNotRunning.Code().String(), answer)
+	}
+
+	raw, _ = json.Marshal(answer)
+	if strings.Contains(string(raw), "10.0.0.136") || strings.Contains(string(raw), "10.0.0.253") {
+		t.Fatalf("the refusal names a light this caller may not paint: %s", raw)
+	}
+
+	// A request the host attributed to nobody resolves nothing and paints nothing: the previews ask
+	// the host who is calling, like every other route that acts on a light.
+	status, answer = fixture.send(t, "", "/preview-pattern?pattern=solid")
+	if status != http.StatusForbidden {
+		t.Fatalf("a preview with no caller answered %d, want %d: %v", status, http.StatusForbidden, answer)
+	}
+
+	if got := codeOf(t, answer); got != NotPermitted.Code().String() {
+		t.Fatalf("the refusal carries %q, want %q: %v", got, NotPermitted.Code().String(), answer)
 	}
 }
 

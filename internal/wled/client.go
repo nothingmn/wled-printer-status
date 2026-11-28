@@ -1691,19 +1691,27 @@ func (c *Client) do(ctx context.Context, method, path string, payload, out any) 
 // that answers `302 Location: http://<anything>/` would make that statement false
 // without the manifest changing. A WLED controller has no reason to redirect a read
 // or a write, so an answer that does is not one this package follows.
+//
+// It carries the address this module dialled and *not* the one the answer pointed at.
+// That second address is a string a controller chose, and this refusal is rendered into
+// the module's log and into a light's refusal on a person's screen: echoing it would let
+// a device put its own sentence, its own link and its own host into this module's UI.
 type RedirectError struct {
-	// From is the address this module dialled, which is the one the operator declared.
+	// From is the address this module dialled, which is the one the operator declared —
+	// this module's own string, and the only address the refusal names.
 	From string
-	// To is where the controller's Location header pointed.
-	To string
 }
 
 // Error says what happened and why nothing was sent there, in one sentence a person
 // reading the module's log or a light's refusal can act on.
+//
+// The address the answer pointed at is deliberately not in the sentence: see the type's
+// own comment. "A redirect" is the whole fact a person needs, and the address they need
+// is the one they declared, which is here.
 func (e *RedirectError) Error() string {
 	return fmt.Sprintf(
-		"wled: %s answered a redirect to %s: this module reaches only the addresses the operator declared, "+
-			"so the redirect was not followed and no request was sent there", e.From, e.To)
+		"wled: %s answered a redirect: this module reaches only the addresses the operator declared, "+
+			"so the redirect was not followed and no request was sent there", e.From)
 }
 
 // refuseRedirect is the client's redirect policy: refuse, rather than Go's default of
@@ -1718,7 +1726,7 @@ func refuseRedirect(request *http.Request, via []*http.Request) error {
 		from = via[len(via)-1].URL.String()
 	}
 
-	return &RedirectError{From: from, To: request.URL.String()}
+	return &RedirectError{From: from}
 }
 
 // transportError turns a transport failure into the typed error a caller can act

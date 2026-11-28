@@ -129,6 +129,10 @@ answered **403 `NOT_PERMITTED`** with a sentence naming what the change needs, a
 light is not probed, the document is not written. If the module cannot get an answer at all, the change is
 refused with **503 `ACCESS_UNKNOWN`**: a question that failed is a refusal, never a pass.
 
+**Pause everything is the operator's own button, on this module's own screens**, and it is deliberately not
+narrowed to one person's printers: it pauses every light this module already drives — a light the module does
+not drive was never in that set — and touches nothing else on a controller.
+
 Two things this costs, said plainly. The manifest declares both under `checks`, and **an instance upgraded
 from a release without that block keeps the declaration it was installed with** — add the module again after
 upgrading, or every write answers `ACCESS_UNKNOWN` and changes nothing. And the host's answer is kept for

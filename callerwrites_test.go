@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -340,39 +341,181 @@ func TestCreatingABindingOnAVisiblePrinterStillWorks(t *testing.T) {
 	}
 }
 
-// invisibleWrites is every write a caller can make to a row that belongs to a printer, aimed at the
-// printer this test's caller may not see.
-//
-// It is written out rather than derived from the mux because the point of the list is to be read:
-// a route added later that changes a printer's row has to be added here.
-func invisibleWrites() []struct {
+// rowWrite is one mutating route's place in this test class. Either the class drives it at a
+// printer this caller may not see — the name, method, path and body of one request — or it carries
+// the reason its subject is not one printer's row, and the test that proves what it does instead.
+type rowWrite struct {
 	name   string
 	method string
 	path   string
 	body   string
-	code   string
-} {
-	return []struct {
-		name   string
-		method string
-		path   string
-		body   string
-		code   string
-	}{
-		{name: "a binding replaced", method: http.MethodPut, path: "/bindings/printer-b",
-			body: `{"printer":"printer-b","controller":"http://10.0.0.253"}`},
-		{name: "a binding deleted", method: http.MethodDelete, path: "/bindings/printer-b"},
-		{name: "a layout replaced", method: http.MethodPut, path: "/bindings/printer-b/layout",
-			body: `{"bar":false}`},
-		{name: "a layout deleted", method: http.MethodDelete, path: "/bindings/printer-b/layout"},
-		{name: "a pause set", method: http.MethodPut, path: "/bindings/printer-b/pause",
-			body: `{"for":"1h"}`},
-		{name: "a pause cleared", method: http.MethodDelete, path: "/bindings/printer-b/pause"},
-		{name: "a moment written", method: http.MethodPut,
-			path: "/lights/10.0.0.253/moments/print-finished",
-			body: `{"printer":"printer-b","enabled":true,"shows":"Nothing"}`},
-		{name: "a moment deleted", method: http.MethodDelete,
-			path: "/lights/10.0.0.253/moments/print-finished?printer=printer-b"},
+
+	// because is set on a route this class does not drive, and says what the route's subject is
+	// and where its own scope is proved.
+	because string
+}
+
+// rowWrites is every mutating route this module registers, with this class's verdict for each,
+// keyed by the pattern the route was registered under.
+//
+// This is the table that replaced a hand-written list of eight paths. The list was the defect: it
+// said what the eight routes did and said nothing about the ninth, so the three preview routes —
+// which act on a light's face for as long as their hold runs — were never in this class at all,
+// and the sweep read green over a surface it had not looked at. The class is now swept from the
+// registrations (invisibleWrites), so a route without a verdict here fails the test rather than
+// being skipped.
+//
+// The two verdicts are deliberate. A route whose subject is a printer's row is *driven*, and the
+// drive is the proof. A route whose subject is something else says so in a sentence a reader can
+// check, and names the test that holds the scope it does have — a scope claim with no test named
+// after it is how the previews were missed.
+//
+//nolint:gochecknoglobals // a table, read and never written.
+var rowWrites = map[string]rowWrite{
+	// One printer's row, driven: a binding, its layout, its pause, and a moment on the light that
+	// carries it. Nothing here is written and nothing is dialled for a printer this caller may not
+	// see, and the store is byte for byte what it was.
+	"PUT /bindings/{id}": {name: "a binding replaced", method: http.MethodPut,
+		path: "/bindings/printer-b", body: `{"printer":"printer-b","controller":"http://10.0.0.253"}`},
+	"DELETE /bindings/{id}": {name: "a binding deleted", method: http.MethodDelete,
+		path: "/bindings/printer-b"},
+	"PUT /bindings/{id}/layout": {name: "a layout replaced", method: http.MethodPut,
+		path: "/bindings/printer-b/layout", body: `{"bar":false}`},
+	"DELETE /bindings/{id}/layout": {name: "a layout deleted", method: http.MethodDelete,
+		path: "/bindings/printer-b/layout"},
+	"PUT /bindings/{id}/pause": {name: "a pause set", method: http.MethodPut,
+		path: "/bindings/printer-b/pause", body: `{"for":"1h"}`},
+	"DELETE /bindings/{id}/pause": {name: "a pause cleared", method: http.MethodDelete,
+		path: "/bindings/printer-b/pause"},
+	"PUT /lights/{light}/moments/{moment}": {name: "a moment written", method: http.MethodPut,
+		path: "/lights/10.0.0.253/moments/print-finished",
+		body: `{"printer":"printer-b","enabled":true,"shows":"Nothing"}`},
+	"DELETE /lights/{light}/moments/{moment}": {name: "a moment deleted", method: http.MethodDelete,
+		path: "/lights/10.0.0.253/moments/print-finished?printer=printer-b"},
+
+	// A create is refused by a different rule and with a different code — the printer is not one
+	// the host offers this caller, so there is no row to write — and what it does is
+	// TestCreatingABindingOnAPrinterTheCallerCannotSeeIsRefused.
+	"POST /bindings": {because: "a create, refused as a binding the host does not offer this caller: " +
+		"TestCreatingABindingOnAPrinterTheCallerCannotSeeIsRefused"},
+
+	// Module configuration: a state word, a brightness window and the zone are this module's own
+	// settings, and none of them names a printer.
+	"PUT /states/{state}":     {because: "a state word in this module's own table, which names no printer"},
+	"DELETE /states/{state}":  {because: "a state word in this module's own table, which names no printer"},
+	"POST /windows":           {because: "a brightness window, which is a span of the day and names no printer"},
+	"PUT /windows/{index}":    {because: "a brightness window, which is a span of the day and names no printer"},
+	"DELETE /windows/{index}": {because: "a brightness window, which is a span of the day and names no printer"},
+	"PUT /timezone":           {because: "the zone a window is judged in, which names no printer"},
+
+	// A light, not a printer's row: a light whose every printer is invisible answers exactly as a
+	// light this module has never held — TestTheIgnoreRouteAnswersAnInvisibleLightAsAnUnknownOne.
+	"POST /lights/{name}/ignore": {because: "refused as a light this module does not know when every printer on " +
+		"it is somebody else's: TestTheIgnoreRouteAnswersAnInvisibleLightAsAnUnknownOne"},
+	"DELETE /lights/{name}/ignore": {because: "refused as a light this module does not know when every printer on " +
+		"it is somebody else's: TestTheIgnoreRouteAnswersAnInvisibleLightAsAnUnknownOne"},
+
+	// Acting on a light, scoped by the caller's visible printers before anything is dialled.
+	"POST /refresh": {because: "a sweep of every binding, narrowed to the caller's printers: " +
+		"TestTheRefreshSweepsOnlyTheCallersOwnPrinters"},
+	"POST /preview-finished": {because: "a picture on a light's face, narrowed to the caller's printers before a " +
+		"light is chosen: TestAPreviewNamingAnInvisiblePrintersLightIsRefusedAndDialsNothing"},
+	"POST /preview-frame": {because: "a picture on a light's face, narrowed to the caller's printers before a " +
+		"light is chosen: TestAPreviewNamingAnInvisiblePrintersLightIsRefusedAndDialsNothing"},
+	"POST /preview-pattern": {because: "a picture on a light's face, narrowed to the caller's printers before a " +
+		"light is chosen: TestAPreviewNamingAnInvisiblePrintersLightIsRefusedAndDialsNothing"},
+	"POST /devices/{name}/snapshot": {because: "a light, refused as a name this module does not drive when its " +
+		"printers are somebody else's: TestARestoreOnALightTheCallerCannotSeeIsRefusedAndDialsNothing"},
+	"POST /devices/{name}/restore": {because: "a light, refused as a name this module does not drive when its " +
+		"printers are somebody else's: TestARestoreOnALightTheCallerCannotSeeIsRefusedAndDialsNothing"},
+	"POST /devices/{name}/identify": {because: "a light, refused as a name this module does not drive when its " +
+		"printers are somebody else's: TestARestoreOnALightTheCallerCannotSeeIsRefusedAndDialsNothing"},
+
+	// Pause everything, which is the operator's own button and is not narrowed to one person: see
+	// CHANGELOG 0.9.4 and README. It writes the module's own watch, and a light it does not drive
+	// was never in that set.
+	"PUT /pause": {because: "pause everything: one flag on the module's own watch, which touches only the lights " +
+		"this module already drives — CHANGELOG 0.9.4 says why that is the operator's button"},
+	"DELETE /pause": {because: "resume everything: one flag on the module's own watch, which touches only the " +
+		"lights this module already drives — CHANGELOG 0.9.4 says why that is the operator's button"},
+}
+
+// invisibleWrites is this class, swept from the routes the module registers rather than written out
+// by hand: every mutating route has a verdict in rowWrites, and the ones whose subject is a
+// printer's row are answered as one request each, aimed at the printer this test's caller may not
+// see.
+//
+// A route with no verdict fails here, which is the whole point. The list this replaced said what
+// eight routes did and said nothing about the ninth, so the preview routes were never in the class
+// and nothing failed when they leaked.
+func invisibleWrites(t *testing.T) []rowWrite {
+	t.Helper()
+
+	// Mounting the routes is what records them.
+	routes()
+
+	registered := routesAsked()
+	if len(registered) == 0 {
+		t.Fatal("no mutating route asked the host anything: the mounts did not go through mutating()")
+	}
+
+	driven := make([]rowWrite, 0, len(registered))
+
+	var unclassified []string
+
+	for pattern := range registered {
+		verdict, ok := rowWrites[pattern]
+		if !ok {
+			unclassified = append(unclassified, pattern)
+
+			continue
+		}
+
+		if verdict.because != "" {
+			continue
+		}
+
+		driven = append(driven, verdict)
+	}
+
+	if len(unclassified) > 0 {
+		sort.Strings(unclassified)
+
+		t.Fatalf("no verdict in this test class for %s: every mutating route is either driven at a printer "+
+			"the caller may not see, or recorded in rowWrites with the reason its subject is not one printer's "+
+			"row and the test that proves its scope",
+			strings.Join(unclassified, ", "))
+	}
+
+	if len(driven) == 0 {
+		t.Fatal("this class drove no route at all: every mutating route was recorded as somebody else's")
+	}
+
+	return driven
+}
+
+// TestEveryVerdictIsARouteThisModuleServes is the sweep's other direction: a verdict for a pattern
+// this module no longer registers is a line of the class that proves nothing, and it is exactly how
+// a renamed route gets its old verdict carried forward while the new name slips through.
+func TestEveryVerdictIsARouteThisModuleServes(t *testing.T) {
+	routes()
+
+	registered := routesAsked()
+
+	var orphans []string
+
+	for pattern := range rowWrites {
+		if _, ok := registered[pattern]; !ok {
+			orphans = append(orphans, pattern)
+		}
+	}
+
+	if len(orphans) > 0 {
+		sort.Strings(orphans)
+
+		t.Fatalf("this class holds a verdict for %s, and this module registers no such route: a route that "+
+			"was renamed keeps its old verdict here and the new name has none",
+			strings.Join(orphans, ", "))
 	}
 }
 
@@ -381,7 +524,7 @@ func invisibleWrites() []struct {
 // people's printers are all refused, answered as a name this module does not drive, and the store
 // is byte for byte what it was.
 func TestEveryWriteOnAnInvisiblePrintersRowIsRefusedAndWritesNothing(t *testing.T) {
-	for _, one := range invisibleWrites() {
+	for _, one := range invisibleWrites(t) {
 		t.Run(one.name, func(t *testing.T) {
 			set, host := twoOwners()
 			api := newCallerSurface(t, set, host)
@@ -499,7 +642,7 @@ func TestAHostThatCannotAnswerRefusesAWriteRatherThanWidening(t *testing.T) {
 // TestARequestWithNoCallerIsRefusedEveryWrite keeps the same rule the other routes already hold: a
 // request the host attributed to nobody resolves nothing and changes nothing.
 func TestARequestWithNoCallerIsRefusedEveryWrite(t *testing.T) {
-	for _, one := range invisibleWrites() {
+	for _, one := range invisibleWrites(t) {
 		t.Run(one.name, func(t *testing.T) {
 			set, host := twoOwners()
 			api := newCallerSurface(t, set, host)

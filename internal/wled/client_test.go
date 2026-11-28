@@ -1437,10 +1437,25 @@ func TestAControllersRedirectIsRefusedAndNotFollowed(t *testing.T) {
 		t.Fatalf("errors.As did not find *RedirectError in %v", err)
 	}
 
-	for _, want := range []string{"redirect", "was not followed", controller.URL, elsewhere.URL} {
+	for _, want := range []string{"redirect", "was not followed", controller.URL} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("the redirect refusal reads %q, want it to name %q", err.Error(), want)
 		}
+	}
+
+	// And the address the controller chose is not in it: that string is a device's own, this
+	// refusal is drawn on a person's screen, and a refusal that repeated it would let a light put
+	// its own host — or its own sentence — into this module's UI.
+	for _, unwanted := range []string{elsewhere.URL, strings.TrimPrefix(elsewhere.URL, "http://")} {
+		if strings.Contains(err.Error(), unwanted) {
+			t.Fatalf("the redirect refusal echoes %q, and the address a controller chose must not reach the UI: %q",
+				unwanted, err.Error())
+		}
+	}
+
+	if redirected.From != controller.URL+"/json/info" {
+		t.Fatalf("the refusal names %q as the address it dialled, want the one the operator declared: %q",
+			redirected.From, controller.URL+"/json/info")
 	}
 
 	elsewhereMu.Lock()

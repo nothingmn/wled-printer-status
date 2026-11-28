@@ -56,22 +56,32 @@ func recordingHandler(hits *atomic.Int32) http.Handler {
 	})
 }
 
-// controllerOnPort80 is a recording controller at an address the address rule admits: plain http on
-// port 80, which is the only port a light address may name. The option value is therefore the bare
-// host, and the server is real rather than a fake, so that "the declared light is painted" stays a
-// claim about a socket.
+// loopbackController is a recording controller at an address the address rule admits: plain http on
+// port 80, which is the only port a light address may name. The address the module is configured
+// with is therefore the bare host, and the server is real rather than a fake, so that "the declared
+// light is painted" stays a claim about a socket.
 //
-// It binds the loopback's port 80 rather than a port of its own. That is not a convenience: an
-// address with a port of its own is the very thing this release refuses, so a test that points the
-// module at `127.0.0.1:35019` would be testing an address this module cannot be configured with.
-func controllerOnPort80(t *testing.T, address string) (*atomic.Int32, string) {
+// The address and the socket are deliberately two things.
+//
+// A fixture that *binds* port 80 is a fixture that needs a privileged port, and a GitHub runner
+// does not grant one — so from 0.9.1 on, two tests failed in CI with `bind: permission denied` and
+// every step after `go test` was skipped. Binding a high port and pointing the module at it would
+// be the wrong repair: an address with a port of its own is the very thing this release refuses, so
+// that fixture would configure the module with an address it cannot be configured with.
+//
+// So the address stays honest — `http://127.0.0.1`, a light on 80 — and the socket moves to a port
+// the runner grants. The module reaches it through the seam the package already has:
+// `wled.WithHTTPClient` takes a client whose Transport may answer a dial to the address it was
+// given by connecting somewhere else. Nothing in the module knows the difference; it dials the port
+// it was told, and the address rule ran on the address it was given.
+func loopbackController(t *testing.T) (*atomic.Int32, string, *http.Client) {
 	t.Helper()
 
 	var hits atomic.Int32
 
-	listener, err := net.Listen("tcp", address)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Fatalf("listen on %s, which stands in for a light address port 80 is the only one of: %v", address, err)
+		t.Fatalf("listen on a port the loopback grants, which stands in for a light address port 80 is the only one of: %v", err)
 	}
 
 	server := &httptest.Server{Listener: listener, Config: &http.Server{Handler: recordingHandler(&hits)}}
@@ -79,7 +89,30 @@ func controllerOnPort80(t *testing.T, address string) (*atomic.Int32, string) {
 
 	t.Cleanup(server.Close)
 
-	return &hits, "http://" + strings.TrimSuffix(address, ":80")
+	// The address the module is configured with: the bare host, which is a light on port 80.
+	const address = "http://127.0.0.1"
+
+	const dialled = "127.0.0.1:80"
+
+	reach := listener.Addr().String()
+
+	dialer := &net.Dialer{Timeout: 2 * time.Second}
+
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, network, asked string) (net.Conn, error) {
+			// The fixture refuses any other dial, so the test proves the module aimed at the
+			// address it was given and not at the fixture's own port.
+			if asked != dialled {
+				return nil, fmt.Errorf(
+					"the module dialled %q and was configured with %q: the only address it may reach is the one it was given",
+					asked, address)
+			}
+
+			return dialer.DialContext(ctx, network, reach)
+		},
+	}
+
+	return &hits, address, &http.Client{Timeout: 2 * time.Second, Transport: transport}
 }
 
 // storeNaming is a document holding one binding and one light row, both at one address.
@@ -110,19 +143,29 @@ func storeNaming(t *testing.T, address string) *configTables {
 	return tables
 }
 
-// runningAt is a runner with one fake printer per binding and the process's own client factory, so
-// a permitted address is dialled for real and an undeclared one is never built.
-func runningAt(t *testing.T, declaration Settings, tables *configTables) *runner {
+// runningAt is a runner with one fake printer per binding and the client the test handed it, so a
+// permitted address is dialled for real and an undeclared one is never built.
+//
+// A nil client is the package's own, which is what the process drives with; a test that needs the
+// controller to answer hands in a client whose transport reaches its own listener — see
+// loopbackController, and why the address and the socket are two things.
+func runningAt(t *testing.T, declaration Settings, tables *configTables, client *http.Client) *runner {
 	t.Helper()
 
 	r := &runner{
 		newSource: func(binding) (watchSource, error) {
 			return &fixedSource{snapshot: printingJob("printer-1", 40)}, nil
 		},
-		newLight: func(address string) (strip, error) { return wled.New(address) },
-		logf:     quiet,
-		tick:     5 * time.Millisecond,
-		tables:   tables,
+		newLight: func(address string) (strip, error) {
+			if client == nil {
+				return wled.New(address)
+			}
+
+			return wled.New(address, wled.WithHTTPClient(client))
+		},
+		logf:   quiet,
+		tick:   5 * time.Millisecond,
+		tables: tables,
 	}
 
 	r.setPermits(declaration.declares)
@@ -145,7 +188,7 @@ func TestAnUndeclaredAddressIsNeverContacted(t *testing.T) {
 	tables := storeNaming(t, server.URL)
 
 	declaration := Settings{Light1Address: "http://192.0.2.10"}
-	r := runningAt(t, declaration, tables)
+	r := runningAt(t, declaration, tables, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -188,12 +231,12 @@ func TestAnUndeclaredAddressIsNeverContacted(t *testing.T) {
 // the test above and be useless. The same store, the same controller, and the option names its
 // address: the writer reads the light and paints it.
 func TestAFilledSlotIsDriven(t *testing.T) {
-	hits, address := controllerOnPort80(t, "127.0.0.1:80")
+	hits, address, client := loopbackController(t)
 
 	tables := storeNaming(t, address)
 
 	declaration := Settings{Light1Address: address}
-	r := runningAt(t, declaration, tables)
+	r := runningAt(t, declaration, tables, client)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -220,7 +263,7 @@ func TestNoFilledSlotDrivesNothingAndShowsFiveEmptySlots(t *testing.T) {
 	tables := storeNaming(t, server.URL)
 
 	declaration := Settings{}
-	r := runningAt(t, declaration, tables)
+	r := runningAt(t, declaration, tables, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -294,8 +337,10 @@ func TestASlotNotInTheOptionsIsRefusedAndNothingIsWritten(t *testing.T) {
 	withHost(t, allowing{})
 
 	// A live controller at an address the rule admits but the settings do not name: port 80 on the
-	// loopback. It is reachable, so "the refused binding never reached it" is a fact about a socket.
-	hits, address := controllerOnPort80(t, "127.0.0.1:80")
+	// loopback. It is reachable, so "the refused binding never reached it" is a fact about a socket
+	// — and the socket it is reachable on is a port the runner grants, while the address stays the
+	// bare host a light on 80 has. See loopbackController.
+	hits, address, _ := loopbackController(t)
 
 	dir := t.TempDir()
 
@@ -307,7 +352,7 @@ func TestASlotNotInTheOptionsIsRefusedAndNothingIsWritten(t *testing.T) {
 	tables.grant(dir)
 
 	declaration := Settings{Light1Address: "http://192.0.2.10"}
-	r := runningAt(t, declaration, tables)
+	r := runningAt(t, declaration, tables, nil)
 
 	// No kept host answer survives from another fixture: see forgetSeen.
 	forgetSeen()

@@ -173,7 +173,7 @@ func newIdentifyHarness(t *testing.T, borrowed bool, store lights, state wled.St
 		ID: "printer-a", DeviceID: "printer-a", Address: "http://10.0.0.136", Segment: -1, Brightness: 128,
 	}}}
 
-	offerPreview(&previewTarget{pen: pen, where: "http://10.0.0.136", light: "10.0.0.136"})
+	offerPreview(&previewTarget{pen: pen, printer: "printer-a", where: "http://10.0.0.136", light: "10.0.0.136"})
 
 	t.Cleanup(forgetPreview)
 

@@ -623,7 +623,7 @@ func TestThePreviewAndTheSteadyPictureAreTheSameBytes(t *testing.T) {
 	forgetPreview()
 	defer forgetPreview()
 
-	offerPreview(&previewTarget{pen: pen, where: "http://10.0.0.136"})
+	offerPreview(&previewTarget{pen: pen, printer: "printer-a", where: "http://10.0.0.136"})
 
 	recorder := postPreviewFrame(t, "/preview-frame?percent=41&name="+url.QueryEscape(longJobName)+"&hold=120")
 	if recorder.Code != http.StatusAccepted {
@@ -948,7 +948,7 @@ func TestAStripIsUntouchedByAPanelLayout(t *testing.T) {
 	forgetPreview()
 	defer forgetPreview()
 
-	offerPreview(&previewTarget{pen: pen, where: "http://10.0.0.253"})
+	offerPreview(&previewTarget{pen: pen, printer: "printer-b", where: "http://10.0.0.253"})
 
 	recorder := postPreviewFrame(t, "/preview-frame?percent=41")
 	if recorder.Code != http.StatusConflict {
@@ -1039,7 +1039,7 @@ func TestThePreviewOfTheComposedPanelRefusesWhatItCannotDraw(t *testing.T) {
 				pen.setPanel(panelLight.info)
 				pen.layout = defaultLayout()
 
-				return &previewTarget{pen: pen, where: "http://10.0.0.136"}
+				return &previewTarget{pen: pen, printer: "printer-a", where: "http://10.0.0.136"}
 			},
 			status:     http.StatusBadRequest,
 			code:       PreviewFrameInvalid.Code().String(),
@@ -1053,7 +1053,7 @@ func TestThePreviewOfTheComposedPanelRefusesWhatItCannotDraw(t *testing.T) {
 				pen.setPanel(panelLight.info)
 				pen.layout = defaultLayout()
 
-				return &previewTarget{pen: pen, where: "http://10.0.0.136"}
+				return &previewTarget{pen: pen, printer: "printer-a", where: "http://10.0.0.136"}
 			},
 			status:     http.StatusBadRequest,
 			code:       PreviewFrameInvalid.Code().String(),
@@ -1067,7 +1067,7 @@ func TestThePreviewOfTheComposedPanelRefusesWhatItCannotDraw(t *testing.T) {
 				pen.setPanel(panelLight.info)
 				pen.layout = defaultLayout()
 
-				return &previewTarget{pen: pen, where: "http://10.0.0.136"}
+				return &previewTarget{pen: pen, printer: "printer-a", where: "http://10.0.0.136"}
 			},
 			status:     http.StatusBadRequest,
 			code:       PreviewHoldOutOfRange.Code().String(),
@@ -1081,7 +1081,7 @@ func TestThePreviewOfTheComposedPanelRefusesWhatItCannotDraw(t *testing.T) {
 				pen.setPanel(short.info)
 				pen.layout = defaultLayout()
 
-				return &previewTarget{pen: pen, where: "http://10.0.0.136"}
+				return &previewTarget{pen: pen, printer: "printer-a", where: "http://10.0.0.136"}
 			},
 			status:     http.StatusConflict,
 			code:       PreviewNotDrawable.Code().String(),
@@ -1093,7 +1093,7 @@ func TestThePreviewOfTheComposedPanelRefusesWhatItCannotDraw(t *testing.T) {
 			target: func() *previewTarget {
 				pen := newWriter(strip, 128, quiet)
 
-				return &previewTarget{pen: pen, where: "http://10.0.0.253"}
+				return &previewTarget{pen: pen, printer: "printer-b", where: "http://10.0.0.253"}
 			},
 			status:     http.StatusConflict,
 			code:       PreviewNotDrawable.Code().String(),
@@ -1107,7 +1107,7 @@ func TestThePreviewOfTheComposedPanelRefusesWhatItCannotDraw(t *testing.T) {
 				pen.setPanel(borrowed.info)
 				pen.layout = defaultLayout()
 
-				return &previewTarget{pen: pen, where: "http://10.0.0.253"}
+				return &previewTarget{pen: pen, printer: "printer-b", where: "http://10.0.0.253"}
 			},
 			status:     http.StatusConflict,
 			code:       PreviewBorrowedSegment.Code().String(),
@@ -1163,7 +1163,7 @@ func TestThePreviewOfTheComposedPanelSaysWhatItWillDraw(t *testing.T) {
 	forgetPreview()
 	defer forgetPreview()
 
-	offerPreview(&previewTarget{pen: pen, where: "http://10.0.0.136"})
+	offerPreview(&previewTarget{pen: pen, printer: "printer-a", where: "http://10.0.0.136"})
 
 	recorder := postPreviewFrame(t, "/preview-frame?percent=41&name="+url.QueryEscape(longJobName)+"&hold=120")
 	if recorder.Code != http.StatusAccepted {
@@ -1233,14 +1233,12 @@ func TestTheLayoutReachesTheWriterThroughTheSettings(t *testing.T) {
 	}
 }
 
-// postPreviewFrame sends one preview request through the module's own routes.
+// postPreviewFrame sends one preview request through the module's own routes, over the host answer
+// a preview needs — see previewRoute.
 func postPreviewFrame(t *testing.T, path string) *httptest.ResponseRecorder {
 	t.Helper()
 
-	recorder := httptest.NewRecorder()
-	routes().ServeHTTP(recorder, forwarded(http.MethodPost, path, nil))
-
-	return recorder
+	return previewRoute(t, path)
 }
 
 // TestTheStatusRouteCarriesThePercentageAndTheName is the route the operator reads instead of walking to

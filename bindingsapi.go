@@ -1058,6 +1058,16 @@ func (api bindingAPI) readController(w http.ResponseWriter, r *http.Request) {
 
 	sort.Strings(names)
 
+	// A caller who may see none of the lights this module drives has nothing to be given a list of,
+	// and "It drives ." is a sentence with a missing value where it should have had one.
+	if len(names) == 0 {
+		refuse(w, r, ControllerNotFound.New(
+			"This module drives no controller of that name that you may see, so there is nothing here for it.").
+			With(fault.StringParam("controller", name)))
+
+		return
+	}
+
 	refuse(w, r, ControllerNotFound.New(fmt.Sprintf(
 		"This module drives no controller of that name. It drives %s.", strings.Join(names, ", "))).
 		With(fault.StringParam("controller", name)))

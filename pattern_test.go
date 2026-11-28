@@ -212,8 +212,7 @@ func TestEachPatternIsExactlyThePixelsItSaysItIs(t *testing.T) {
 func postPattern(t *testing.T, query string) *httptest.ResponseRecorder {
 	t.Helper()
 
-	recorder := httptest.NewRecorder()
-	routes().ServeHTTP(recorder, forwarded(http.MethodPost, "/preview-pattern"+query, nil))
+	recorder := previewRoute(t, "/preview-pattern"+query)
 
 	return recorder
 }
@@ -223,8 +222,7 @@ func postPattern(t *testing.T, query string) *httptest.ResponseRecorder {
 func postPreviewAt(t *testing.T, query string) *httptest.ResponseRecorder {
 	t.Helper()
 
-	recorder := httptest.NewRecorder()
-	routes().ServeHTTP(recorder, forwarded(http.MethodPost, "/preview-finished"+query, nil))
+	recorder := previewRoute(t, "/preview-finished"+query)
 
 	return recorder
 }
@@ -275,7 +273,7 @@ func TestThePatternRouteDrawsThePatternAndHandsTheLightBack(t *testing.T) {
 	forgetPreview()
 	defer forgetPreview()
 
-	offerPreview(&previewTarget{pen: pen, where: "http://10.0.0.136"})
+	offerPreview(&previewTarget{pen: pen, printer: "printer-a", where: "http://10.0.0.136"})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -478,7 +476,7 @@ func TestBothPreviewRoutesTakeTheHoldAndRefusePastTheCeiling(t *testing.T) {
 	forgetPreview()
 	defer forgetPreview()
 
-	offerPreview(&previewTarget{pen: pen, where: "http://10.0.0.136"})
+	offerPreview(&previewTarget{pen: pen, printer: "printer-a", where: "http://10.0.0.136"})
 
 	for _, shape := range []struct {
 		name   string
@@ -527,8 +525,7 @@ func TestBothPreviewRoutesTakeTheHoldAndRefusePastTheCeiling(t *testing.T) {
 		t.Run(shape.name, func(t *testing.T) {
 			pen.fired.Store(nil)
 
-			recorder := httptest.NewRecorder()
-			routes().ServeHTTP(recorder, forwarded(http.MethodPost, shape.path+shape.query, nil))
+			recorder := previewRoute(t, shape.path+shape.query)
 
 			if recorder.Code != shape.status {
 				t.Fatalf("%s answered %d, want %d: %s", shape.path+shape.query, recorder.Code, shape.status, recorder.Body.String())
@@ -579,7 +576,7 @@ func TestAnUnknownPatternIsRefusedAndTheThreeAreNamed(t *testing.T) {
 	forgetPreview()
 	defer forgetPreview()
 
-	offerPreview(&previewTarget{pen: pen, where: "http://10.0.0.136"})
+	offerPreview(&previewTarget{pen: pen, printer: "printer-a", where: "http://10.0.0.136"})
 
 	for _, query := range []string{"", "?pattern=", "?pattern=quaters", "?pattern=SOLID"} {
 		t.Run("pattern="+query, func(t *testing.T) {
@@ -651,7 +648,7 @@ func TestThePatternRouteRefusesWhereTheLightCannotTakeIt(t *testing.T) {
 				pen := newSegmentWriter(borrowed, 2, "http://10.0.0.253", quiet)
 				pen.setPanel(borrowed.info)
 
-				return &previewTarget{pen: pen, where: "http://10.0.0.253"}
+				return &previewTarget{pen: pen, printer: "printer-b", where: "http://10.0.0.253"}
 			},
 			status:     http.StatusConflict,
 			code:       PreviewBorrowedSegment.Code().String(),
@@ -662,7 +659,7 @@ func TestThePatternRouteRefusesWhereTheLightCannotTakeIt(t *testing.T) {
 			target: func() *previewTarget {
 				pen := newWriter(flat, 128, quiet)
 
-				return &previewTarget{pen: pen, where: "http://10.0.0.253"}
+				return &previewTarget{pen: pen, printer: "printer-b", where: "http://10.0.0.253"}
 			},
 			status:     http.StatusConflict,
 			code:       PreviewNotDrawable.Code().String(),
@@ -729,7 +726,7 @@ func stripUnderAPattern(t *testing.T) (*fakeStrip, *pushedFrames) {
 	forgetPreview()
 	t.Cleanup(forgetPreview)
 
-	offerPreview(&previewTarget{pen: pen, where: "http://10.0.0.253", light: "10.0.0.253"})
+	offerPreview(&previewTarget{pen: pen, printer: "printer-b", where: "http://10.0.0.253", light: "10.0.0.253"})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

@@ -126,7 +126,7 @@ import (
 // manifest's, and the host holds the two to each other.
 const (
 	name    = "wled-printer-status"
-	release = extension.Version("0.9.3")
+	release = extension.Version("0.9.4")
 
 	// repository is where this module's source lives. It is published with the build facts rather
 	// than written into the browser bundle, so the one address a screen links to comes off the
@@ -1201,16 +1201,15 @@ func routesOver(host func() devices) http.Handler {
 	// light in a way the module's ordinary path could not, and it cannot change what a light
 	// rests at afterwards.
 	//
-	// It fires at every light this instance drives, and a request that wants one names it with
-	// `light`. A light that cannot be asked for the word — a borrowed segment of somebody else's
-	// controller, or a strip — is refused for that light and reported beside the ones that took
-	// it; the route refuses as a whole, with a registered code, only when no light took it at
-	// all. See previewTargets and paintPreview.
+	// It fires at every light this instance drives *for this caller* — the printers they may see,
+	// which is the scope of every write that acts on a light (R14) — and a request that wants one
+	// names it with `light`. A light that cannot be asked for the word — a borrowed segment of
+	// somebody else's controller, or a strip — is refused for that light and reported beside the
+	// ones that took it; the route refuses as a whole, with a registered code, only when no light
+	// took it at all. See previewTargets and paintPreview.
 	mutating(mux, "POST /preview-finished", actionOperateResource, func(w http.ResponseWriter, r *http.Request) {
-		targets, problem := previewTargets(r)
-		if problem != nil {
-			refuse(w, r, problem)
-
+		targets, ok := previewScope(w, r, held)
+		if !ok {
 			return
 		}
 
@@ -1255,10 +1254,8 @@ func routesOver(host func() devices) http.Handler {
 	// without naming a progress has not said what to draw, and a route that answered with a picture
 	// of nothing would be a route that quietly ignored a misspelt parameter.
 	mutating(mux, "POST /preview-frame", actionOperateResource, func(w http.ResponseWriter, r *http.Request) {
-		targets, problem := previewTargets(r)
-		if problem != nil {
-			refuse(w, r, problem)
-
+		targets, ok := previewScope(w, r, held)
+		if !ok {
 			return
 		}
 
@@ -1355,10 +1352,8 @@ func routesOver(host func() devices) http.Handler {
 	// strip is given the same picture laid out along its one row rather than being refused — the
 	// ladder is the instrument that says whether anything is lit, and a strip is a light.
 	mutating(mux, "POST /preview-pattern", actionOperateResource, func(w http.ResponseWriter, r *http.Request) {
-		targets, problem := previewTargets(r)
-		if problem != nil {
-			refuse(w, r, problem)
-
+		targets, ok := previewScope(w, r, held)
+		if !ok {
 			return
 		}
 
@@ -1436,40 +1431,108 @@ func routesOver(host func() devices) http.Handler {
 	return mux
 }
 
-// previewTargets answers the lights one preview request is about: every light this instance
-// drives, in the order the settings name them, or the ones the request's `light` parameter names.
+// previewTargets answers the lights one preview request may be painted on: the lights this instance
+// drives whose printer the caller may see, in the order the settings name them, or the ones the
+// request's `light` parameter names.
 //
 // The set is the watch's, read whole — see previewHeld — so a request cannot be answered for one
-// configuration and painted on another. An instance driving no light at all is the one case these
-// routes still refuse: there is nothing to put a picture on, and saying so is the whole answer.
-func previewTargets(r *http.Request) ([]*previewTarget, *fault.Fault) {
-	targets := previewsNow()
-	if len(targets) == 0 {
+// configuration and painted on another, and it is narrowed to the caller's own printers *before* a
+// light is chosen, so a preview can never be aimed at a light showing somebody else's printer for
+// the length of its hold (R14).
+//
+// The narrowing is the same intersection /refresh and the /devices routes make: what this module
+// drives, and what this person may look at. A light whose every printer is somebody else's is not a
+// target at all, and it is refused exactly as a light this module does not drive — the two are one
+// answer, so the route is never an oracle about who else is on this module. Nothing is dialled for a
+// light that was not chosen: the writers are picked here, before paintPreview touches either.
+func previewTargets(r *http.Request, seen visible) ([]*previewTarget, *fault.Fault) {
+	driven := previewsNow()
+	if len(driven) == 0 {
 		return nil, PreviewNotRunning.New(
 			"this module is driving no light at all, so there is nothing to preview a picture on: " +
 				"it answers once its watch is running, which is within a second of starting")
 	}
 
+	// The caller's lights, before the request's own choice is read: a name is resolved against what
+	// they may see, so a light that is somebody else's is refused exactly as one this module does
+	// not drive.
+	targets := drivenFor(driven, seen)
+
 	wanted := strings.TrimSpace(r.URL.Query().Get("light"))
-	if wanted == "" {
-		return targets, nil
+	if wanted != "" {
+		chosen := make([]*previewTarget, 0, 1)
+
+		for _, target := range targets {
+			if target.named(wanted) {
+				chosen = append(chosen, target)
+			}
+		}
+
+		if len(chosen) == 0 {
+			names := lightNames(targets)
+
+			if len(names) == 0 {
+				return nil, ControllerNotFound.New(fmt.Sprintf(
+					"This module drives no light called %q that you may see, so there is nothing here for it.", wanted)).
+					With(fault.StringParam("controller", wanted))
+			}
+
+			return nil, ControllerNotFound.
+				New(fmt.Sprintf("This module drives no light called %q that you may see. It drives %s.",
+					wanted, strings.Join(names, ", "))).
+				With(fault.StringParam("controller", wanted))
+		}
+
+		return chosen, nil
 	}
 
-	chosen := make([]*previewTarget, 0, 1)
+	if len(targets) == 0 {
+		return nil, PreviewNotRunning.New(
+			"this module is driving no light that is showing a printer you may see, so there is nothing here to " +
+				"preview a picture on: GET /lights lists the lights this module may show you")
+	}
+
+	return targets, nil
+}
+
+// lightNames is the caller's own lights as the refusals above name them: the name a `light`
+// parameter may use beside the address it stands for, so that a sentence listing them is a list a
+// person can type back.
+func lightNames(targets []*previewTarget) []string {
+	names := make([]string, 0, len(targets))
 
 	for _, target := range targets {
-		if target.named(wanted) {
-			chosen = append(chosen, target)
+		name := strings.TrimSpace(target.light)
+		if name == "" {
+			name = strings.TrimSpace(target.where)
 		}
+
+		names = append(names, name)
 	}
 
-	if len(chosen) == 0 {
-		return nil, ControllerNotFound.
-			New(fmt.Sprintf("This module drives no light called %q. Read GET /controllers for the ones it does.", wanted)).
-			With(fault.StringParam("controller", wanted))
+	return names
+}
+
+// previewScope is one preview request's lights, or the refusal it answers with.
+//
+// It asks the host who is calling first — a preview is a write to a light's face for as long as its
+// hold runs, so its scope is the caller's own printers and a host that cannot answer is a refusal
+// rather than the whole install — and then narrows the watch's set to them. It writes the refusal
+// itself so that no route can answer a preview for a light the caller may not see.
+func previewScope(w http.ResponseWriter, r *http.Request, fleet func() devices) ([]*previewTarget, bool) {
+	seen, answered := seenOrRefuse(w, r, fleet, resolveTimeout)
+	if !answered {
+		return nil, false
 	}
 
-	return chosen, nil
+	targets, problem := previewTargets(r, seen)
+	if problem != nil {
+		refuse(w, r, problem)
+
+		return nil, false
+	}
+
+	return targets, true
 }
 
 // previewPaint is one light's answer to a preview: the controller it went to, the name a caller

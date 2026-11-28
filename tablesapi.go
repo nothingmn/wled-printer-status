@@ -801,6 +801,14 @@ func (api tableAPI) unknownLight(named string, set bindings) *fault.Fault {
 		names = append(names, one.Name)
 	}
 
+	// A caller who may see none of the lights this module drives has nothing to be given a list of,
+	// and "It drives ." is a sentence with a missing value where it should have had one.
+	if len(names) == 0 {
+		return ControllerNotFound.New(
+			"This module drives no light of that name that you may see, so there is nothing here for it.").
+			With(fault.StringParam("controller", strings.TrimSpace(named)))
+	}
+
 	return ControllerNotFound.New(fmt.Sprintf(
 		"This module drives no light of that name. It drives %s.", strings.Join(names, ", "))).
 		With(fault.StringParam("controller", strings.TrimSpace(named)))

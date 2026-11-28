@@ -34,15 +34,37 @@ type previewAnswer struct {
 	HoldsSeconds int        `json:"holds_seconds"`
 }
 
+// previewRoute sends one preview request through the module's own routes, as the caller every route
+// test is, and answers what came back.
+//
+// A preview is scoped to the caller's own printers (R14), so a route test needs a host to ask: this
+// fixture stands in for one that lets the caller see both of the printers the hand-built targets in
+// these tests name — printer-a on 10.0.0.136 and printer-b on 10.0.0.253. A target whose printer is
+// not one of them is refused before anything is dialled, which is what
+// TestAPreviewNamingAnInvisiblePrintersLightIsRefusedAndDialsNothing holds.
+func previewRoute(t *testing.T, path string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	forgetSeen()
+
+	t.Cleanup(forgetSeen)
+
+	// The surface is built over a host rather than mounted bare, because a preview asks the host who
+	// is calling before it chooses a light, and a process with no session refuses that question.
+	surface := routesOver(func() devices { return printersAre("printer-a", "printer-b")() })
+
+	recorder := httptest.NewRecorder()
+	surface.ServeHTTP(recorder, forwarded(http.MethodPost, path, nil))
+
+	return recorder
+}
+
 // postPreview sends the preview request through the module's own routes and returns what came
 // back.
 func postPreview(t *testing.T) *httptest.ResponseRecorder {
 	t.Helper()
 
-	recorder := httptest.NewRecorder()
-	routes().ServeHTTP(recorder, forwarded(http.MethodPost, "/preview-finished", nil))
-
-	return recorder
+	return previewRoute(t, "/preview-finished")
 }
 
 // anyFired is any light's writer still holding an event in its slot, and what that event is
@@ -93,7 +115,7 @@ func TestThePreviewPutsTheWordOnThePanelForItsOwnDuration(t *testing.T) {
 	forgetPreview()
 	defer forgetPreview()
 
-	offerPreview(&previewTarget{pen: pen, where: "http://10.0.0.136"})
+	offerPreview(&previewTarget{pen: pen, printer: "printer-a", where: "http://10.0.0.136"})
 	defer forgetPreview()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -208,7 +230,7 @@ func TestThePreviewRefusesWhereTheLightCannotCarryTheWord(t *testing.T) {
 				pen := newSegmentWriter(borrowed, 2, "http://10.0.0.253", quiet)
 				pen.setPanel(borrowed.info)
 
-				return &previewTarget{pen: pen, where: "http://10.0.0.253"}
+				return &previewTarget{pen: pen, printer: "printer-b", where: "http://10.0.0.253"}
 			},
 			status:     http.StatusConflict,
 			code:       PreviewBorrowedSegment.Code().String(),
@@ -219,7 +241,7 @@ func TestThePreviewRefusesWhereTheLightCannotCarryTheWord(t *testing.T) {
 			target: func() *previewTarget {
 				pen := newWriter(strip, 128, quiet)
 
-				return &previewTarget{pen: pen, where: "http://10.0.0.253"}
+				return &previewTarget{pen: pen, printer: "printer-b", where: "http://10.0.0.253"}
 			},
 			status:     http.StatusConflict,
 			code:       PreviewNotDrawable.Code().String(),
@@ -231,7 +253,7 @@ func TestThePreviewRefusesWhereTheLightCannotCarryTheWord(t *testing.T) {
 				pen := newWriter(short, 128, quiet)
 				pen.setPanel(short.info)
 
-				return &previewTarget{pen: pen, where: "http://10.0.0.136"}
+				return &previewTarget{pen: pen, printer: "printer-a", where: "http://10.0.0.136"}
 			},
 			status:     http.StatusConflict,
 			code:       PreviewNotDrawable.Code().String(),
@@ -380,8 +402,7 @@ func TestATwoLightWatchOffersEveryLightToThePreviews(t *testing.T) {
 func TestThePatternLadderRunsOnEveryLightAnInstanceDrives(t *testing.T) {
 	twoLightWatch(t)
 
-	recorder := httptest.NewRecorder()
-	routes().ServeHTTP(recorder, forwarded(http.MethodPost, "/preview-pattern?pattern=quarters&hold=8", nil))
+	recorder := previewRoute(t, "/preview-pattern?pattern=quarters&hold=8")
 
 	if recorder.Code != http.StatusAccepted {
 		t.Fatalf("the pattern answered %d, want %d: %s", recorder.Code, http.StatusAccepted, recorder.Body.String())
@@ -431,8 +452,7 @@ func TestThePatternLadderRunsOnEveryLightAnInstanceDrives(t *testing.T) {
 func TestAPreviewCanBeAimedAtOneLight(t *testing.T) {
 	twoLightWatch(t)
 
-	recorder := httptest.NewRecorder()
-	routes().ServeHTTP(recorder, forwarded(http.MethodPost, "/preview-pattern?pattern=solid&light=127.0.0.1:10", nil))
+	recorder := previewRoute(t, "/preview-pattern?pattern=solid&light=127.0.0.1:10")
 
 	if recorder.Code != http.StatusAccepted {
 		t.Fatalf("the aimed pattern answered %d, want %d: %s", recorder.Code, http.StatusAccepted, recorder.Body.String())
@@ -459,8 +479,7 @@ func TestAPreviewCanBeAimedAtOneLight(t *testing.T) {
 
 	// A name this instance drives nothing on is refused by name, and the refusal lists where the
 	// names are — not answered with a default light.
-	recorder = httptest.NewRecorder()
-	routes().ServeHTTP(recorder, forwarded(http.MethodPost, "/preview-pattern?pattern=solid&light=morpheus", nil))
+	recorder = previewRoute(t, "/preview-pattern?pattern=solid&light=morpheus")
 
 	if recorder.Code != http.StatusNotFound {
 		t.Fatalf("an unknown light answered %d, want %d: %s", recorder.Code, http.StatusNotFound, recorder.Body.String())
@@ -479,8 +498,7 @@ func TestAPreviewWithNoLightBoundSaysThat(t *testing.T) {
 	forgetPreview()
 	t.Cleanup(forgetPreview)
 
-	recorder := httptest.NewRecorder()
-	routes().ServeHTTP(recorder, forwarded(http.MethodPost, "/preview-pattern?pattern=solid", nil))
+	recorder := previewRoute(t, "/preview-pattern?pattern=solid")
 
 	if recorder.Code != http.StatusServiceUnavailable {
 		t.Fatalf("the pattern answered %d, want %d: %s", recorder.Code, http.StatusServiceUnavailable, recorder.Body.String())
@@ -520,8 +538,7 @@ func TestAWordPreviewPaintsThePanelsAndSaysWhichLightCannotCarryIt(t *testing.T)
 		"http://127.0.0.1:10": newFakeStrip(),
 	})
 
-	recorder := httptest.NewRecorder()
-	routes().ServeHTTP(recorder, forwarded(http.MethodPost, "/preview-finished?hold=8", nil))
+	recorder := previewRoute(t, "/preview-finished?hold=8")
 
 	if recorder.Code != http.StatusAccepted {
 		t.Fatalf("the word answered %d, want %d: %s", recorder.Code, http.StatusAccepted, recorder.Body.String())
@@ -569,9 +586,7 @@ func TestTheComposedPreviewNamesWhatEachLightWillDraw(t *testing.T) {
 		"http://127.0.0.1:10": newPanelStrip(),
 	})
 
-	recorder := httptest.NewRecorder()
-	routes().ServeHTTP(recorder,
-		forwarded(http.MethodPost, "/preview-frame?percent=41&name=MK4IS&hold=8", nil))
+	recorder := previewRoute(t, "/preview-frame?percent=41&name=MK4IS&hold=8")
 
 	if recorder.Code != http.StatusAccepted {
 		t.Fatalf("the composed picture answered %d, want %d: %s", recorder.Code, http.StatusAccepted, recorder.Body.String())

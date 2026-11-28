@@ -813,11 +813,24 @@ func (api lightsAPI) ignoreLight(w http.ResponseWriter, r *http.Request) {
 
 // unignoreLight is DELETE /lights/{name}/ignore: bring one light back everywhere.
 //
-// It is always allowed, on any light, for the reason the rule above exists: the way out has to be
-// as easy as the way in. A light that was not ignored answers with its row as it stands, because a
-// second press of "bring it back" is not a mistake worth a refusal.
+// It is always allowed on any light this caller may see, for the reason the rule above exists: the
+// way out has to be as easy as the way in. A light whose every printer is somebody else's is not
+// theirs to see and is refused exactly as a name this module does not know — see setIgnored. A light
+// that was not ignored answers with its row as it stands, because a second press of "bring it back"
+// is not a mistake worth a refusal.
 func (api lightsAPI) unignoreLight(w http.ResponseWriter, r *http.Request) {
 	api.setIgnored(w, r, false)
+}
+
+// lightUnknown is the one refusal for a light this module knows nothing of: a name it has never
+// held, and a light whose every binding shows a printer this caller may not see. The two are one
+// answer on purpose — a light that answered differently from an unknown one would be a light whose
+// rows say who else is on this module, one guess at a time (R9), and GET /lights already draws that
+// invisible one as an empty slot.
+func lightUnknown(named string) *fault.Fault {
+	return LightNotFound.New(fmt.Sprintf(
+		"This module knows no light called %q. Read GET /lights for the ones it knows.", named)).
+		With(fault.StringParam("light", named))
 }
 
 // setIgnored is the one decision the two routes make, and the one write.
@@ -832,9 +845,23 @@ func (api lightsAPI) setIgnored(w http.ResponseWriter, r *http.Request, ignored 
 
 	known, ok := api.tables.knownLightNamed(named)
 	if !ok {
-		refuse(w, r, LightNotFound.New(fmt.Sprintf(
-			"This module knows no light called %q. Read GET /lights for the ones it knows.", named)).
-			With(fault.StringParam("light", named)))
+		refuse(w, r, lightUnknown(named))
+
+		return
+	}
+
+	// Who is asking, before the light is looked at — and a light that carries only somebody else's
+	// printers is answered exactly as a name this module has never heard of. Resolving it from the
+	// store alone would re-open the distinction GET /lights was taught to hide (R9): a light whose
+	// every printer is invisible would answer 409 "it is shown by a binding" where an unknown light
+	// answers 404, which is a list of who else is on this module told one guess at a time.
+	seen, answered := seenOrRefuse(w, r, api.fleet, api.timeout())
+	if !answered {
+		return
+	}
+
+	if !seen.lightSeen(api.live.set(), known.key()) {
+		refuse(w, r, lightUnknown(named))
 
 		return
 	}
@@ -851,16 +878,10 @@ func (api lightsAPI) setIgnored(w http.ResponseWriter, r *http.Request, ignored 
 		}
 
 		if len(users) > 0 {
-			// Who is asking, because the refusal is a sentence about what is on this light and a
-			// binding id begins with a printer's device id. Only the bindings whose printer this
-			// person may see are named, and a caller who may see none of them is refused without
-			// a list at all — the same sentence for a light whose printers are all somebody
-			// else's, so the answer is never an oracle about who else is on this module.
-			seen, answered := seenOrRefuse(w, r, api.fleet, api.timeout())
-			if !answered {
-				return
-			}
-
+			// Only the bindings whose printer this person may see are named, and a caller who may
+			// see none of them is refused without a list at all — the same sentence for a light
+			// whose printers are all somebody else's, so the answer is never an oracle about who
+			// else is on this module.
 			shown := make([]string, 0, len(users))
 
 			for i, one := range users {

@@ -10,6 +10,43 @@ refusal. Name the route and the setting key, never a function or a file.
 A change that has landed but has not been released sits under `Unreleased` at
 the top, and `version:` in `module.yaml` is the newest released heading below it.
 
+## 0.9.4 — 2026-11-28
+
+**The three preview routes are scoped to the caller's own printers, and the tests that kept CI red since
+0.9.1 no longer need a privileged port.** This is a fix under the same declaration: the five light slots, the
+five egress entries and the two ports are unchanged, and no route is added, removed or renamed. What changes
+in `module.yaml` is its `version:` — so **re-add the module after upgrading**, as after every release whose
+manifest moves, because an instance updated in place keeps the manifest it was installed with.
+
+- **The previews act only on the lights showing a printer you may see.** `POST /preview-finished`,
+  `POST /preview-frame` and `POST /preview-pattern` took no principal at all, so any caller could put a
+  picture on another person's panel for as long as the hold runs — up to five minutes — and read back the
+  controller it went to. All three now ask the host who is calling before a light is chosen, refuse a light
+  that is somebody else's exactly as a light this module does not drive (`404 CONTROLLER_NOT_FOUND`, listing
+  only the lights you may see), and answer a preview with no light named for your own printers and no
+  others. A caller who may see none of them is told there is nothing to preview rather than handed somebody
+  else's; nothing is written to the light and no controller is contacted for a light that was not chosen.
+- **A redirect refusal no longer repeats the address the controller chose.** The refusal still says the
+  light answered a redirect and that nothing was sent there, and it names only the address you declared.
+  The address in the answer is a string the device wrote, and this sentence is drawn on a person's screen.
+- **Ignoring a light that shows only other people's printers answers as a light this module does not know.**
+  `POST` and `DELETE /lights/{name}/ignore` resolved the light from this module's own store, so such a light
+  answered `409 LIGHT_REFUSED` — "it is shown by a binding" — where a name nobody knows answers
+  `404 LIGHT_NOT_FOUND`. One guess at a time, that was a list of who else is on this module. The two answers
+  are one answer now, and nothing is written.
+- **Two refusals no longer read "It drives ." with nothing after it.** `GET /controllers/{name}` and the
+  moment routes answered a name the caller may see no light of with a list that was empty; they now say
+  there is nothing of that name for them to see, in the form the devices routes already used.
+- **The test fixtures no longer bind port 80.** Not a change an operator sees, and it is the reason every
+  release since 0.9.1 was built with a red suite: a GitHub runner refuses that bind, so `go test` failed and
+  the bundle, release directory, signing key and dry-run publish after it were skipped. The fixtures keep the
+  address honest — a light is `http://127.0.0.1`, which is a light on port 80 — and listen on a port the
+  runner grants, reached through the client seam the module already has. The suite now runs under a
+  runner's own rule, and that run is a gate.
+- **Pause everything is not narrowed to one person, on purpose.** It is the operator's own button on this
+  module's own screens; it pauses every light this module already drives, and it touches nothing else on a
+  controller. A light the module does not drive was never in that set.
+
 ## 0.9.3 — 2026-11-28
 
 **Every route that acts on a light now acts only on the lights showing a printer you may see, and a
