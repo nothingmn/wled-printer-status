@@ -3189,6 +3189,257 @@ hash rather than by name: the binary it archives is `2ca5f5b9…`, the digest `0
 directory carries, so the thing it restores is identified by its bytes. The way back is still two halves,
 the store put back first and then the release and declaration, followed by one restart.
 
+## 16. `0.9.4`: previews as the caller, and a suite that runs again
+
+Everything since `0.9.2` is one fix under the same declaration. The three preview routes ask the host who is
+calling before a light is chosen and act only on the caller's own printers, refusing a light that is somebody
+else's exactly as a light this module does not drive; `POST` and `DELETE /lights/{name}/ignore` answer a light
+that shows only other people's printers as a light this module does not know, `404 LIGHT_NOT_FOUND`, where it
+used to answer `409` "it is shown by a binding" and so told a caller who else was on the module; a redirect
+refusal still says the light answered a redirect and that nothing was sent there, and names only the address
+the operator declared rather than repeating the string the device wrote; and the test fixtures no longer bind
+a privileged port, which is the reason every release since `0.9.1` was built with a red suite. The five light
+slots, the five egress entries and the two ports are unchanged, and no route is added, removed or renamed.
+What moves in `module.yaml` besides `version:` is the `sends:` sentence of all five egress entries, which now
+names the elapsed print time and the state as a word and a colour — so **re-add the module after upgrading**,
+because an instance updated in place keeps the egress text it was installed with. **The store does not step**:
+`storeVersion` is `10` before and after, the number `0.7.0` wrote, and no upgrade line appears in the log.
+
+**Both halves of the version moved together, and the tag is annotated.**
+
+```console
+$ grep -n '^version:' module.yaml
+17:version: 0.9.4
+$ grep -n 'release = extension.Version' main.go
+129:	release = extension.Version("0.9.4")
+$ git log --oneline -1
+508a711 0.9.4: hand the release notes to the builder, so the release body can be empty
+$ git for-each-ref refs/tags/v0.9.4 --format='%(refname:short) %(objecttype) %(*objectname:short)'
+v0.9.4 tag 508a711
+```
+
+**The manifest is `0.9.2`'s shape, and the only lines it changed are the version and the `sends` sentence five
+times.** Five `options`, `light1_address` to `light5_address`, each a `url`; five `egress` entries, one per
+option, each `from: process` on ports `[80, 4048]`; twelve changed lines in the diff, and nothing else in the
+file:
+
+```console
+$ grep -c '^  - option: light' module.yaml
+5
+$ grep -c '^    sends:' module.yaml
+5
+$ sed -n '111,114p' module.yaml
+egress:
+  - option: light1_address
+    ports: [80, 4048]
+    from: process
+$ git diff 6c5fab4..508a711 -- module.yaml | grep -c '^[+-][^+-]'
+12
+$ sed -n '116p' module.yaml
+    sends: A panel picture of the printer's name, the job's name, the percentage, the time left, the finish time, the elapsed print time, the state as a word and a colour, temperatures, material and layer, sent as pixels. Reads the controller over HTTP port 80; writes the state there and the pixels over DDP, UDP port 4048.
+```
+
+The declaration the host stored is that manifest read back: `resources.json` holds `"version": "0.9.4"`,
+`"constraint": "0.9.4"`, `"source": "/config/config.d/wled-release-508a711"`, the five options,
+`permissions: [observe]`, the two checks `configure_resource` and `operate_resource`, the service checksum
+`sha256:fe602f0c…`, and the five slot values under `config`.
+
+**CI had failed at `go test` on every commit from `0.9.1` to `0.9.3`, and `0.9.4` is the first green run
+since.** The cause was a fixture, not the module: `controllerOnPort80` called `net.Listen` on `127.0.0.1:80`,
+because the address rule admits a bare host on port 80 only, so the fixture had to *be* a light on 80 to be a
+light this module could be configured with. Docker on this host grants that bind; a GitHub runner does not, so
+the two tests that used it died on `bind: permission denied`, and every step after `go test` was skipped —
+the bundle, the release directory, the throwaway signing key and `Check the release (dry run)`. The two tests
+were `TestAFilledSlotIsDriven` and `TestASlotNotInTheOptionsIsRefusedAndNothingIsWritten`. The repair keeps
+the address honest and moves the socket: `loopbackController` listens on `127.0.0.1:0` and the module reaches
+it through the client seam the package already has, whose transport refuses any dial but `127.0.0.1:80` — so
+the test still proves the module aimed at port 80 and not at the fixture's own port. These are the repository's
+runs, read from `api.github.com` because the host has no `gh`:
+
+| commit | run | `go test` | what followed |
+|---|---|---|---|
+| `5de8f74` 0.9.1 | 97 | failed | all four skipped |
+| `47cf62f` | 98 | failed | all four skipped |
+| `6c5fab4` 0.9.2 | 99 | failed | all four skipped |
+| `c443797` the 0.9.2 record | 100 | failed | all four skipped |
+| `e95295f` 0.9.3 | 101 | failed | all four skipped |
+| `5123b2a` 0.9.4's code | 102 | passed | ran, `Check the release (dry run)` passed |
+| `508a711` 0.9.4 | 103 | passed | ran, `Check the release (dry run)` passed |
+
+**`Check the release (dry run)` had last run at `0.9.0`**, on `987fb81` (run 95, `success`) and on the commit
+after it; from run 97 it was skipped five times in a row, and runs 102 and 103 are the first to reach it in
+three releases. `0.9.4` is also the first release since `0.9.0` whose release body could be left empty: the
+workflow in `508a711` carries the changelog to the builder, which is what its commit message names.
+
+**The release directory is the same ten files as `0.9.2`, and `sha256sum -c` reports OK for all ten as the
+core's own uid.** `docker exec -u 10001` prints `10001` first, so the read is made as the account that serves
+the module and not as root:
+
+```console
+$ docker exec -u 10001 prusa_connect sh -c 'id -u; cd /config/config.d/wled-release-508a711 && sha256sum -c checksums.txt; echo EXIT=$?'
+10001
+CHANGELOG.md: OK
+LICENSE: OK
+module.yaml: OK
+README.md: OK
+ui/index.js: OK
+ui/locales/en.json: OK
+wled-printer-status_darwin_arm64: OK
+wled-printer-status_linux_amd64: OK
+wled-printer-status_linux_arm64: OK
+wled-printer-status_windows_amd64.exe: OK
+EXIT=0
+```
+
+**The manifest in that directory is this commit's `module.yaml`, by hash and not by the directory's name, and
+the binary beside it is the binary the host installed:**
+
+```console
+$ docker exec prusa_connect sha256sum /config/config.d/wled-release-508a711/module.yaml
+06a3a38f6cac61fd55e9916683d32c533897823f20a30df908495af338b71584  .../wled-release-508a711/module.yaml
+$ git show HEAD:module.yaml | sha256sum
+06a3a38f6cac61fd55e9916683d32c533897823f20a30df908495af338b71584  -
+$ docker exec prusa_connect sha256sum \
+    /config/config.d/wled-release-508a711/wled-printer-status_linux_amd64 \
+    /config/config.d/modules/wled-printer-status/bin/wled-printer-status_linux_amd64
+fe602f0c63b5e1ee776c330eb4d9fcb4e9f39950d5660657d4948835fbf944c9  .../wled-release-508a711/wled-printer-status_linux_amd64
+fe602f0c63b5e1ee776c330eb4d9fcb4e9f39950d5660657d4948835fbf944c9  .../modules/wled-printer-status/bin/wled-printer-status_linux_amd64
+```
+
+**The linux binary is `fe602f0c…` at 12,141,933 B, against `0.9.2`'s `e4894d32…` at 12,118,940 B, and the
+digest above is the one `resources.json` declares as the service's checksum** — the file the core launches,
+the file the release holds and the declaration's own record of it are one hash. **The screens did not
+change**: `ui/index.js` is `800e3992…` at 305,175 B and `ui/locales/en.json` is `19924148…` at 57,608 B,
+both byte-identical to `0.9.2`'s copies of the same two files. This release moved routes, refusals and tests,
+not a screen; the bundle's checksum in `resources.json` is `sha256:23908a1a…`.
+
+**Staged through the container, installed with `-settings`, one restart.** The settings document is on the
+volume as `wled-settings-508a711.json`, 157 B, `sha256 67708f23…`, and it fills the two slots the operator
+uses and leaves the other three empty:
+
+```console
+$ docker exec prusa_connect cat /config/config.d/wled-settings-508a711.json
+{
+  "light1_address": "http://10.0.0.136",
+  "light2_address": "http://10.0.0.253",
+  "light3_address": "",
+  "light4_address": "",
+  "light5_address": ""
+}
+$ docker exec prusa_connect /prusa_connect module add \
+    github.com/nothingmn/wled-printer-status@0.9.4 \
+    -from /config/config.d/wled-release-508a711 \
+    -settings /config/config.d/wled-settings-508a711.json -approve
+installed com.github.aux.nothingmn.wled-printer-status/wled-printer-status as sink:wled-printer-status
+  checksums   10 files verified against checksums.txt
+```
+
+**Those two lines are the deploy's own record, not a transcript this host kept, and they are labelled that
+way rather than quoted as freshly read.** Nothing under `/config/config.d` holds a transcript, and the
+container's log carries no install line at all — `docker logs prusa_connect` is 13,225 lines and none of them
+is this install. The wording is the core's own: its report prints `installed %s as %s` and
+`checksums   %d files verified against %s`, which is why the second line has three spaces in it. Each line is
+answered by the thing it named, and those were re-read here: the type and instance are the `type` and `name`
+in `resources.json` above, and ten files verify as uid `10001` in the block before it.
+
+**The one restart was the container's**, and the container's own clock is what says the core went round and
+not only the module:
+
+```console
+$ docker inspect -f 'StartedAt={{.State.StartedAt}} RestartCount={{.RestartCount}}' prusa_connect
+StartedAt=2026-11-29T23:09:55.939007807Z RestartCount=0
+```
+
+**The module was serving `0.9.4` a second and a quarter later**, and it borrowed the same segment back that
+`0.9.2` had held:
+
+```console
+23:09:57.215Z msg="wled-printer-status 0.9.4 is serving on stdio as pid 33"
+23:09:57.242Z msg="wled-printer-status: the set this start runs is the one in this module's own store at
+              /config/config.d/module-data/wled-printer-status/config.json, schema version 10
+              (2 bindings); the settings are a migration source and are not applied again"
+23:09:57.316Z msg="wled-printer-status: borrowed segment 2 \"Front 1\" from http://10.0.0.253: pixels
+              14-24, colour 8,255,0 0,0,0 0,0,0, effect 102, brightness 255; its other segments and the
+              controller's own brightness and power are not touched"
+23:09:58.118Z msg=readiness ready=true serving=7 declared=7
+23:09:58.259Z msg="wled-printer-status: the controller is a 256x64 panel, so a frame is drawn as a
+              rectangle"
+```
+
+**There is no upgrade line, and its absence is the record.** `grep -c "was upgraded"` over the container's
+log answers `0`, and the store is byte-identical to the copy archived before the install: schema `10`,
+2,259 B, `sha256 c80b42384b37a230ff56a2e06971cf623e25af2f9c21ea9c8a465356872a8979` on the live document and
+on the archive's `store/config.json`. The settings document was a migration source for a store that already
+had everything in it, which is what the start line says.
+
+**The proofs, each with its answer**, read at `23:16Z` with a print running:
+
+| read | answer |
+|---|---|
+| `GET …/status` | `200`, `build` `{"version":"0.9.4","contract":1,"store_schema":10,"repository":"https://github.com/nothingmn/wled-printer-status"}`, **two** bindings, `last_send.ok: true` on both |
+| `GET …/frames` | `200`, two pictures: the panel **256**×**64**, 641 B of PNG, 655 lit of 16,384 (`4%`); the strip **10**×**1**, 86 B, 1 lit of 48; both at colour `0,170,0` — the colour this module holds for a running print — and the strip's picture is **segment 2** |
+| `GET …/lights` | `200`, `slot_count: 5` — slot 1 `http://10.0.0.136` `morpheus` `14.7.0-mdev`, 16,384 pixels, `panel` `256`×`64`; slot 2 `http://10.0.0.253` `CyberDesk` `16.0.1`, 48 pixels, `strip`; slots 3, 4 and 5 `filled: false`, each with the sentence saying the address is filled in the extension's own settings |
+| `GET …/printers` | `200`, `count: 1`, `total: 1`, `Hermes MK4`, `bound_count: 2` — **the operator's own view is not empty** |
+| `GET …/bindings` | `200`, `count: 2`, both rows `Hermes MK4`, one at `http://10.0.0.136` whole with `brightness 128`, one at `http://10.0.0.253` `segment 2` |
+| `GET …/pause` | `200`, **2** bindings — `http://10.0.0.136` whole, effect `off`; `http://10.0.0.253` `segment 2`, borrowed, effect `hands-back`; `paused: false`, `pauses: []` |
+| `GET /api/v1/readiness` | `200`, `ready: true`, `serving 7 declared 7`, `blocked: []`, this module `ready` |
+| the store | `version 10`, 2,259 B, `c80b4238…a8979` — unchanged from before the install |
+
+**One preview was refused before anything was dialled, and that is this release's point.** The request named a
+slot this instance does not fill — `light3_address`, empty in the settings document above — and the refusal
+came back before a light was chosen, so no controller was contacted:
+
+```console
+$ curl -s -w 'HTTP=%{http_code}\n' -X POST \
+    '…/preview-finished?light=http%3A%2F%2F10.0.0.137'
+HTTP=404
+{"code":"com.github.aux.nothingmn.wled-printer-status/CONTROLLER_NOT_FOUND",
+ "title":"This module drives no controller of that name",
+ "detail":"This module drives no light called \"http://10.0.0.137\" that you may see. It drives 10.0.0.136, 10.0.0.253.",
+ "params":{"controller":"http://10.0.0.137"},"retryable":false,"status":404,"instance":"/preview-finished"}
+```
+
+**Both lights' `last_send` timestamps were taken either side of that attempt and did not move**, and the
+store's hash did not move either:
+
+```console
+BEFORE http://10.0.0.136 {"at":"2026-11-29T23:16:34.243214492Z","ok":true}
+BEFORE http://10.0.0.253 {"at":"2026-11-29T23:16:10.506348527Z","ok":true}
+AFTER  http://10.0.0.136 {"at":"2026-11-29T23:16:34.243214492Z","ok":true}
+AFTER  http://10.0.0.253 {"at":"2026-11-29T23:16:10.506348527Z","ok":true}
+BEFORE c80b42384b37a230ff56a2e06971cf623e25af2f9c21ea9c8a465356872a8979
+AFTER  c80b42384b37a230ff56a2e06971cf623e25af2f9c21ea9c8a465356872a8979
+```
+
+`GET /bindings` still answered 2 after it. This probe was made when this record was written, not during the
+install; what it proves is the refusal and the untouched lights, and the sentence it quotes is the one the
+route answers for any light the caller may not see — a light of somebody else's is refused as a light this
+module does not drive, so the route is never an oracle about who else is on the instance.
+
+**The class of test that had missed the previews is now swept from the registrations.** The test that walks
+every mutating route as a caller who may not see the printer carried a hand-written list of eight paths. A
+list says what eight routes do and says nothing about the ninth, so the three preview routes were never in
+that class and the sweep read green over a surface it had not looked at. `invisibleWrites` now reads the
+routes the module registers and fails on any mutating route that has no verdict, and each verdict whose
+subject is not a printer's row says so in a sentence and names the test that holds the scope it does have:
+`TestEveryWriteOnAnInvisiblePrintersRowIsRefusedAndWritesNothing` is the sweep, and
+`TestAPreviewNamingAnInvisiblePrintersLightIsRefusedAndDialsNothing` is the previews' own.
+
+**`0.9.3` was released and never deployed.** The instance went from `0.9.2` at `6c5fab4` straight to `0.9.4`:
+`/config/config.d` holds `wled-release-5de8f74`, `wled-release-6c5fab4` and `wled-release-508a711`, and no
+`wled-release-e95295f` — nor a `wled-settings-e95295f.json` beside the settings documents for `987fb81`,
+`5de8f74`, `6c5fab4` and `508a711`. `e95295f` is `0.9.3` in this repository's history and its run (101) failed
+at `go test`, so that tree was made and never staged on the host.
+
+**The way back is `/home/robchartier/wled-rollback/0.9.4-508a711/`, and it holds `0.9.2`, not this release.**
+It carries `release/wled-release-6c5fab4/`, the `installed/` binary and bundle the host ran, the schema-10
+store as `store/config.json`, `resources.json`, `wled-settings-6c5fab4.json` and `ROLLBACK-0.9.2-6c5fab4.md`.
+Its `SHA256SUMS` lists 24 entries; `sha256sum -c SHA256SUMS` in that directory answered OK for all 24 with
+exit `0`. The rollback document names `0.9.2` at `6c5fab4` and proves it by hash rather than by name: the
+binary it archives is `e4894d32…`, the digest `0.9.2`'s own release directory carries, and it is the digest
+the running process held when the archive was taken. The way back is still two halves, the store put back
+first and then the release and declaration, followed by one restart.
+
 ## Two facts a reader has to know
 
 - **Installing restarts the core.** `module add` writes the record; a core that is already answering read
