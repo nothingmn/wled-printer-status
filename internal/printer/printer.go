@@ -213,8 +213,21 @@ func (s State) WithUpdates(updates []Update, at time.Time) (State, error) {
 
 // WithRecord folds one device read into the state it already carries, with no
 // telemetry beside it. It is what the periodic read calls.
+//
+// A read is also where a dialog is forgotten. The record is the whole tree the host holds, so a
+// dialog the record does not carry is one the host no longer has, and leaving the accumulated
+// paths standing would be a light saying "the printer needs you" about a question somebody has
+// already answered. That is not hypothetical: the tree the module accumulates keeps every path it
+// was ever given, so without this the `/dialog/code` a machine published once would outlive the
+// dialog by as long as the process ran.
 func (s State) WithRecord(record Record, at time.Time) (State, error) {
-	return Apply(s, record, nil, at)
+	next, err := Apply(s, record, nil, at)
+
+	if dialogInState(record.State) == nil && record.Dialog == nil {
+		next.forgetDialog()
+	}
+
+	return next, err
 }
 
 // put records one path and moves the change clock when the value differs from
@@ -358,7 +371,7 @@ func (s State) Snapshot(at time.Time) Snapshot {
 		LastChange: s.lastChange.UTC(),
 		ObservedAt: at,
 		Issues:     copyIssues(s.record.Issues),
-		Dialog:     copyDialog(s.record.Dialog),
+		Dialog:     s.dialog(),
 		Tree:       copyTree(s.tree),
 	}
 

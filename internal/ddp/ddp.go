@@ -22,8 +22,10 @@
 // that a frame is only pixels. A segment can be read back and a datagram cannot,
 // so a frame's receipt is proved by the next frame arriving and by nothing else.
 // And while a stream is running the controller is in live mode: its own segments
-// and effects are bypassed, and 2.5 s of silence returns the strip to them —
-// WLED's realtimeTimeoutMs, 2500 on both of this operator's controllers.
+// and effects are bypassed, and a hold of silence returns the strip to them. That
+// hold is a setting — cfg.if.live.timeout, in seconds, 2500 ms by the firmware's
+// default and 25 s on both of this operator's controllers — so the caller reads it
+// from the device rather than assuming the default.
 //
 // # Not wired, on purpose
 //

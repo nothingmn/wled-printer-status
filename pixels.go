@@ -22,23 +22,33 @@
 //
 // # The rate, and why it is not a stream
 //
-// A still picture needs no frame rate. It needs to outlive the controller's realtime timeout,
-// which on this firmware is realtimeTimeoutMs = 2500 ms: after that much silence WLED drops
-// live mode and draws its own segments again. So the same 35 datagrams are pushed again once a
-// second — pixelRepeat — which leaves two and a half times the margin and survives one repeat
-// arriving late or being lost. Faster buys nothing (the bytes never change) and costs the
-// panel's WiFi: 16,384 pixels is 35 datagrams, so once a second is about 50 kB/s for as long
-// as the word holds. It is not the JSON write budget of AGENTS.md 5.7: that budget is about a
-// controller's single small web server, and a datagram never reaches it.
+// A still picture needs no frame rate. It needs to outlive the controller's own realtime timeout:
+// after that much silence WLED drops live mode and draws its own segments again. That figure is a
+// setting on the controller, cfg.if.live.timeout in seconds, and it is not the same on every
+// controller — the firmware's default is 2500 ms, and both of this operator's controllers answer
+// **25** — so it is read once per light (noteLiveHold) and the rate is chosen against what was read.
+// For every hold of two seconds or more that is the same 35 datagrams pushed again once a second
+// (pixelRepeat): 2.5 times inside the default and 25 times inside the 25 s these controllers
+// report, which survives one repeat arriving late or being lost. Faster buys nothing (the bytes
+// never change) and costs the panel's WiFi: 16,384 pixels is 35 datagrams, so once a second is
+// about 50 kB/s for as long as the word holds. It is not the JSON write budget of AGENTS.md 5.7:
+// that budget is about a controller's single small web server, and a datagram never reaches it.
 //
 // # The hand-back
 //
-// When the hold ends this module stops pushing and writes the steady frame over JSON. The
-// panel keeps drawing the pixels until the realtime timeout runs out — measured on the device:
-// a JSON state write does not end live mode, and /json/info went back to live=false about two
-// and a half seconds after the last datagram — so the frame that takes the light back is
-// written first and the controller is read afterwards, once, to prove it left realtime. That is
-// the only thing that proves the hand-back: the pixels cannot be read back at all.
+// When the hold ends the module stops pushing, **asks the controller to leave realtime**, and writes
+// the steady frame over JSON. The ask is what makes the frame visible: a JSON state write does not
+// end live mode by itself — measured on the device, live stayed true through a state write and went
+// false only when the timeout ran out — so a module that only wrote the frame left the panel drawing
+// the last pushed picture until the hold lapsed. On a controller holding for 25 s that was twenty-five
+// seconds of a stale picture beside a strip that had already changed, which is the defect this
+// hand-back exists to remove.
+//
+// So: one POST of {"live":false} (internal/wled's EndLive), the frame in the same pass, and one read
+// of /json/info to prove live is false. A controller that refuses the ask, ignores it, or cannot be
+// asked at all falls back to waiting its own hold — the behaviour this module had before — and says
+// which path it took in the log. The read is the only proof there is: the pixels cannot be read back
+// at all.
 package main
 
 import (
@@ -56,27 +66,75 @@ import (
 )
 
 const (
-	// realtimeTimeout is how long this firmware keeps drawing the pixels of a DDP frame after
-	// the last datagram of it. It is realtimeTimeoutMs in the firmware, 2500 on both of this
-	// operator's controllers, and it is what pixelRepeat is chosen against.
+	// realtimeTimeout is the **default** for how long a controller keeps drawing the pixels of a DDP
+	// frame after the last datagram of it: WLED's own realtimeTimeoutMs default of 2500 ms.
+	//
+	// It is a default and not a fact about the hardware. The firmware makes it a setting —
+	// cfg.if.live.timeout, in seconds — and both of this operator's controllers answer 25 there,
+	// ten times this, which is exactly how a hand-back that waited this constant out left a panel on
+	// a stale picture. The figure is therefore read from the controller once per light (see noteLiveHold)
+	// and this stands only when the controller cannot be asked.
 	realtimeTimeout = 2500 * time.Millisecond
 
-	// pixelRepeat is how often a picture that is being held is pushed again: once a second,
-	// for the length of the hold.
+	// pixelRepeat is how often a picture that is being held is pushed again: once a second, for the
+	// length of the hold.
 	//
-	// A still picture needs only enough repeats to survive realtimeTimeout, and one a second
-	// gives two and a half times that margin while tolerating one late or lost repeat. The
-	// arithmetic behind the choice is in the package comment above; the short of it is that
-	// this is 35 datagrams a second of identical bytes, which is what a held picture costs and
-	// the least that will keep the panel drawing it.
+	// A still picture needs only enough repeats to survive the controller's own hold, and one a
+	// second is 2.5 times inside the 2500 ms default and 25 times inside the 25 s these controllers
+	// report, while tolerating one late or lost repeat. The arithmetic behind the choice is in the
+	// package comment above; the short of it is that this is 35 datagrams a second of identical
+	// bytes, which is what a held picture costs and the least that will keep the panel drawing it.
 	pixelRepeat = time.Second
 
-	// handbackMargin is how long past realtimeTimeout the hand-back waits before it reads what
-	// the controller says. The timeout is the firmware's number and this module's clock is not
-	// the same clock, so the read is taken a quarter of a second after the last moment the
-	// controller could still be drawing.
+	// quickRepeat is the floor under the one case where the repeat goes faster than pixelRepeat: a
+	// controller whose own hold is shorter than two seconds, where a second of silence is more than
+	// half of it. It is WLED's own resolution on the setting — cfg.if.live.timeout is whole seconds —
+	// and it is the fastest this module has ever pushed a picture.
+	quickRepeat = 250 * time.Millisecond
+
+	// handbackMargin is how long past the controller's hold the hand-back waits when it has to wait
+	// at all. The hold is the firmware's number and this module's clock is not the same clock, so the
+	// read is taken a quarter of a second after the last moment the controller could still be drawing.
 	handbackMargin = 250 * time.Millisecond
 )
+
+// liveHoldReader is a controller that can say how long it keeps drawing a pushed picture.
+//
+// It is an interface of its own rather than a method on strip because a controller that cannot be
+// asked is a case in its own right — the 2500 ms default is exactly what it gets — and so is a
+// controller that cannot be asked to leave realtime. Two small interfaces make both cases expressible
+// without every fake controller in the tests growing a method it has nothing to say about.
+type liveHoldReader interface {
+	LiveTimeout(ctx context.Context) (time.Duration, error)
+}
+
+// realtimeEnder is a controller that can be asked to leave realtime now, rather than waited out.
+type realtimeEnder interface {
+	EndLive(ctx context.Context) error
+}
+
+// repeatFor is how often a held picture is pushed again against the hold the controller reports.
+//
+// It is pixelRepeat — once a second — for every hold of two seconds or more, which is both numbers
+// this module has met: 2500 ms by the firmware's default and 25 s on the operator's controllers. The
+// only case it changes is a hold shorter than that, where half of it is the fastest rate that keeps
+// a still picture alive; it is floored at quickRepeat. It never goes faster than pixelRepeat for a
+// hold of two seconds or more, and nothing here makes a controller see more datagrams than 0.10.1
+// sent it.
+func repeatFor(hold time.Duration) time.Duration {
+	half := hold / 2
+
+	switch {
+	case hold <= 0:
+		return pixelRepeat
+	case half >= pixelRepeat:
+		return pixelRepeat
+	case half < quickRepeat:
+		return quickRepeat
+	default:
+		return half
+	}
+}
 
 // pixelPush is one controller's pixel transport, as this package uses it.
 //
@@ -184,8 +242,10 @@ func (w *writer) pixelSender(geometry panel) (pixelPush, error) {
 
 // closePixels releases the socket, and is called on the way out of the writer's goroutine.
 //
-// Nothing is sent to say goodbye: a datagram that stops arriving is how this transport ends,
-// and the controller is back on its own segments one realtime timeout later.
+// Nothing is sent to say goodbye: a datagram that stops arriving is how this transport ends, and a
+// controller left in realtime goes back to its own segments when its hold runs out — its own hold,
+// not this module's default, which is why the figure is read from it (see noteLiveHold). A writer
+// that stops with a picture up asks it to leave instead: see leaveRealtime.
 func (w *writer) closePixels() {
 	if w.push == nil {
 		return
@@ -211,8 +271,8 @@ func (w *writer) pushWord(frame []wled.RGB) error {
 
 // republish pushes the picture a hold is already showing again.
 //
-// This is the whole of what keeps a picture on the panel: the controller drops live mode after
-// realtimeTimeout of silence, so a still picture is pushed again once a second for as long as it
+// This is the whole of what keeps a picture on the panel: the controller drops live mode after its
+// own realtime hold of silence, so a still picture is pushed again once a second for as long as it
 // holds. For the word and for the patterns the bytes are the ones the hold started with — the
 // picture does not move, which is why nothing here rebuilds it. A composed frame is the exception:
 // its rotation is a function of the clock, so it is drawn again at the moment it goes out and the
@@ -288,25 +348,132 @@ func (w *writer) confirmRealtime(ctx context.Context, label, noun string) {
 	}
 }
 
+// holdFor is how long this light keeps drawing a picture pushed into it after the last datagram:
+// what the controller said, or realtimeTimeout when it could not be asked.
+func (w *writer) holdFor() time.Duration {
+	if w.liveHold > 0 {
+		return w.liveHold
+	}
+
+	return realtimeTimeout
+}
+
+// repeat is how often this writer pushes a held picture again, chosen against this light's own hold.
+func (w *writer) repeat() time.Duration {
+	return repeatFor(w.holdFor())
+}
+
+// noteLiveHold asks the controller how long it keeps a pushed picture, once, and remembers it.
+//
+// One read per light per process life. cfg.if.live.timeout is a setting a person changes in WLED's
+// own interface, not something that moves under this module, and a read per hold would be a request
+// per event for a number that has not changed. A failure is not a failure of the picture: the 2500 ms
+// default stands and the log says so, because a wrong hold is the delay this whole path exists to
+// remove and a person reading the log is the one who can go and fix it.
+func (w *writer) noteLiveHold(ctx context.Context) {
+	if w.holdRead {
+		return
+	}
+
+	w.holdRead = true
+
+	reader, ok := w.light.(liveHoldReader)
+	if !ok {
+		w.logf("%s: %s cannot be asked how long it holds a pushed picture, so the %s default stands for "+
+			"its repeats and for the wait a hand-back falls back to", name, w.where, realtimeTimeout)
+
+		return
+	}
+
+	hold, err := reader.LiveTimeout(ctx)
+	switch {
+	case err != nil:
+		w.logf("%s: %s's own realtime hold could not be read, so the %s default stands: %v",
+			name, w.where, realtimeTimeout, err)
+	case hold <= 0:
+		w.logf("%s: %s reports a realtime hold of %s, so the %s default stands",
+			name, w.where, hold, realtimeTimeout)
+	default:
+		w.liveHold = hold
+
+		w.logf("%s: %s holds a pushed picture for %s (its own realtime timeout), so a held picture is "+
+			"pushed again every %s", name, w.where, hold, w.repeat())
+	}
+}
+
+// leaveRealtime asks the light to leave realtime at the hand-back, and reports whether it did.
+//
+// This is what makes the steady frame visible instead of merely written. A JSON state write does not
+// end live mode by itself, and the module used to rely on the hold lapsing instead — 2500 ms by the
+// firmware's default, 25 s on this operator's controllers, which is a panel left on a stale picture
+// for twenty-five seconds while the strip beside it had already changed. WLED's state parser does
+// end realtime on {"live":false}, so the ask goes out first and the frame is written in the same
+// pass; /json/info is then read once, because the ask's answer is not the controller's state.
+//
+// A controller that refuses, ignores or cannot be asked reports false, and the caller waits that
+// controller's own hold out — slow, but the behaviour this module had before. Whichever it is, the
+// log says which path was taken and with which number.
+func (w *writer) leaveRealtime(ctx context.Context) bool {
+	ender, ok := w.light.(realtimeEnder)
+	if !ok {
+		w.logf("%s: %s cannot be asked to leave realtime, so the steady frame waits out its %s hold",
+			name, w.where, w.holdFor())
+
+		return false
+	}
+
+	if err := ender.EndLive(ctx); err != nil {
+		w.logf("%s: %s did not leave realtime when asked, so the steady frame waits out its %s hold: %v",
+			name, w.where, w.holdFor(), err)
+
+		return false
+	}
+
+	info, err := w.light.Info(ctx)
+
+	switch {
+	case err != nil:
+		w.logf("%s: %s was asked to leave realtime and whether it did cannot be read, so the steady "+
+			"frame waits out its %s hold: %v", name, w.where, w.holdFor(), err)
+
+		return false
+	case info.Live:
+		w.logf("%s: %s still reports live=true after being asked to leave realtime, so the steady "+
+			"frame waits out its %s hold", name, w.where, w.holdFor())
+
+		return false
+	}
+
+	return true
+}
+
 // confirmHandback proves the light went back to its own segments after an event that held it.
 //
-// It runs after the steady frame has been written, because the frame is what the panel shows
-// once live mode ends — and a JSON state write does not end live mode by itself: measured on
-// this panel, live stayed true through a state write and went false about 2.5 s after the last
-// datagram. So the wait is the firmware's own timeout, the read is taken past it, and the one
-// line says what the controller answered. A controller that has not left live mode is said so
-// plainly: it is not a failure of the frame, but it is the fact that the frame is not on the
-// panel yet.
+// It runs after the steady frame has been written, because the frame is what the panel shows once
+// live mode ends. Where the controller left realtime when it was asked, there is nothing to wait for
+// and the frame is already the visible picture: the read that proved it is the one leaveRealtime took,
+// and this says so in one line. Where it did not — refused, ignored, or unable to be asked — the wait
+// is that controller's own hold, read from the controller, and the read is taken past it.
+//
+// A controller that has still not left live mode is said so plainly: it is not a failure of the
+// frame, but it is the fact that the frame is not on the panel yet.
 //
 // The line says "the picture" and not "the word" because a diagnostic pattern holds the panel
 // through the same path, and the hold it ends is already gone by the time this runs: the label
 // would have to be carried on the writer for one word of a log line, and which picture it was is
 // on the lines either side of it.
-func (w *writer) confirmHandback(ctx context.Context) {
+func (w *writer) confirmHandback(ctx context.Context, left bool) {
+	if left {
+		w.logf("%s: the picture is off the panel and %s left realtime when asked, so the steady frame "+
+			"is what it is showing: the light is back on its own segments", name, w.where)
+
+		return
+	}
+
 	select {
 	case <-ctx.Done():
 		return
-	case <-w.after(realtimeTimeout + handbackMargin):
+	case <-w.after(w.holdFor() + handbackMargin):
 	}
 
 	info, err := w.light.Info(ctx)
@@ -316,8 +483,8 @@ func (w *writer) confirmHandback(ctx context.Context) {
 		w.logf("%s: the picture is off the panel and whether %s has left realtime cannot be read: %v",
 			name, w.where, err)
 	case info.Live:
-		w.logf("%s: the picture is off the panel and %s still reports live=true, so the panel is still drawing the pixels: its own segments return when the realtime timeout runs out",
-			name, w.where)
+		w.logf("%s: the picture is off the panel and %s still reports live=true, so the panel is still drawing the pixels: its own segments return when its %s realtime hold runs out",
+			name, w.where, w.holdFor())
 	default:
 		w.logf("%s: the picture is off the panel and %s reports live=false: the light is back on its own segments",
 			name, w.where)

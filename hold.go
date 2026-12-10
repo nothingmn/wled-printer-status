@@ -309,7 +309,7 @@ func (w *writer) speak(ctx context.Context) (time.Duration, bool, error) {
 		// here — the picture that follows is the one the driver already decided.
 		w.spoken = nil
 		w.composed = nil
-		w.handedBack = true
+		w.handback = handback{owed: true}
 		w.holding.Store(nil)
 
 		return 0, false, nil
@@ -368,7 +368,7 @@ func (w *writer) holdWord(ctx context.Context, wanted show) error {
 		event:   ev,
 		until:   wordUntil(wanted.holds, sinceOf(w.standing.Load()), wanted.setAt),
 		frame:   frame,
-		repush:  w.now().Add(pixelRepeat),
+		repush:  w.now().Add(w.repeat()),
 		painted: true,
 	}
 
@@ -395,8 +395,9 @@ func (w *writer) holdWord(ctx context.Context, wanted show) error {
 // repushWord pushes the word that is already up once more.
 //
 // The same pixels go out rather than a fresh drawing: a word does not move, and it is the repeat
-// that keeps the firmware in realtime — 2500 ms of silence and the panel goes back to its own
-// segments (pixels.go has the measurement). A repeat that fails is one line and the hold continues,
+// that keeps the controller in realtime — its own hold of silence and the panel goes back to its own
+// segments (pixels.go has the measurement and the read that replaces the guess). A repeat that
+// fails is one line and the hold continues,
 // on the same rule the finished word's repeats keep: the frame after the hold is where a dead
 // controller is reported, not forty lines during it.
 //
@@ -413,12 +414,12 @@ func (w *writer) repushWord() error {
 
 		// The wait is still moved on, or a controller that refuses every datagram would be retried
 		// as fast as this loop turns.
-		w.spoken.repush = w.now().Add(pixelRepeat)
+		w.spoken.repush = w.now().Add(w.repeat())
 
 		return nil
 	}
 
-	w.spoken.repush = w.now().Add(pixelRepeat)
+	w.spoken.repush = w.now().Add(w.repeat())
 
 	return nil
 }

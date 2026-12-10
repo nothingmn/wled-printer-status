@@ -45,7 +45,9 @@ What those runs proved, on the hardware rather than in a test:
   nothing in the log — and drew none: four variants tried on the panel, and the operator looked twice at
   a light that stayed blank. So the pixels go on the transport a controller keeps for pixels, **DDP**:
   raw colour datagrams to UDP port 4048, one frame of 16,384 pixels, pushed again once a second for the
-  minute the word holds, because the controller drops live mode 2.5 seconds after the last datagram. The
+  minute the word holds, because the controller drops live mode after its own realtime hold — 2.5 s by
+  the firmware's default, 25 s on this operator's two controllers, and the module reads the figure from
+  the controller rather than assuming one. The
   steady frame still goes over JSON, and when the minute is up the light goes back to it. On a strip the
   finished state stays the solid green it has always been, because a word needs a second dimension and a
   strip has one.
@@ -214,14 +216,17 @@ switched off, because a panel draws its segments in order and a remainder left o
 body is also the only thing that puts the word's name on the controller, since a datagram carries none.
 Then one DDP frame carries the pixels, the whole panel, 35 datagrams, the push flag on the last. Then one
 read of `/json/info` says whether the controller took them. For the minute it holds, that same frame is
-pushed again **once a second** — the controller drops live mode 2500 ms after the last datagram, so one a
-second is two and a half times the margin and 35 datagrams a second is what a held picture costs. At the
-end the module stops pushing and writes the steady frame — one request it would have written anyway — and
+pushed again **once a second** — the controller drops live mode after its own hold of silence, so one a
+second sits inside both the 2.5 s default and the 25 s these controllers report, and 35 datagrams a second
+is what a held picture costs. At the end the module stops pushing, **asks the controller to leave realtime**
+(one `{"live": false}` body, which WLED's own state parser acts on) and writes the steady frame in the same
+pass — one request it would have written anyway — and
 that body **clears the name**, because this firmware keeps a segment's name through a write that does not
 mention one: without it the panel would carry `FINISHED` long after the minute, ready to be drawn the
 moment anything set a text effect on that segment. The clear is one key in a body already going out, not a
-second request. Then the module waits out that timeout and reads the controller once more: `live: false`
-is the only evidence a datagram can never give by itself.
+second request. Then the controller is read once: `live: false` there is the proof the ask took, and the
+only evidence a datagram can never give by itself. A controller that refuses or ignores the ask is waited
+out instead — for its own hold, read from it — and the log says which of the two happened.
 
 A write that fails is not retried on the next tick. The module waits — a second after the first failure,
 then doubling to half a minute — and a picture that changes during that wait is held and sent when the
@@ -292,8 +297,8 @@ file name is the part that identifies the job.
 
 **What it costs.** A picture with text cannot go over the JSON API on this firmware, so a printing panel's
 frame goes out as pixels over DDP: 16,384 pixels, 35 datagrams, about 50 kB — and that frame is pushed
-again **once a second** for as long as the print runs, because the controller leaves live mode 2500 ms
-after the last datagram. 35 datagrams and about 50 kB a second is the steady-state cost of a printing
+again **once a second** for as long as the print runs, because the controller leaves live mode after its
+own hold of silence. 35 datagrams and about 50 kB a second is the steady-state cost of a printing
 panel. It is not the JSON write budget: a datagram never reaches the controller's web server. The
 controller is held in realtime for the duration of the print and released — back to its own segments,
 with a read that proves it — when the print finishes, when the reading goes stale, when the printer
@@ -927,8 +932,9 @@ repaint in that shape is 19 requests at an 8 KiB body budget, which is fine at o
 and wrong for animation. That is one of the reasons the word is not drawn that way: this module has no
 per-LED write at all, and the picture goes over DDP instead, where the same frame is 35 datagrams and never
 touches the controller's web server. The event's own rate is chosen against the controller rather than
-against this budget — one repeat a second for a still picture, so that it outlives WLED's 2500 ms realtime
-timeout — and it is still not a stream: the bytes never change.
+against this budget — one repeat a second for a still picture, so that it outlives the controller's own
+realtime hold, which the module reads from the controller — and it is still not a stream: the bytes never
+change.
 
 **A printing panel pays that rate for the length of the print.** A frame with a bar and text in it is
 pixels, and pixels are drawn only in realtime, so the composed picture is pushed again once a second for as
@@ -955,6 +961,11 @@ sees exactly what it saw before this feature existed.
   dialog — and **every** dialog takes it, a filament change as much as a crash. That is deliberate: a picture
   on a light cannot tell a question from a fault, and this module would rather colour a harmless prompt red
   than leave a real fault in the amber that means "waiting".
+  The dialog is read from the machine's own state tree as it moves — a telemetry window a second — so both
+  lights are the error colour within about a second of the code appearing and are back within about a second
+  of it clearing. 0.10.1 learned a dialog only from the fifteen-second device read: on the operator's own
+  panel a `13805` dialog raised at 14:34:48 reached the light at 14:35:03 in red, and the light stayed red
+  until 14:35:34 after the dialog was answered at 14:35:26.
 - **Fleets.** A list of bindings is not a fleet: each line names one machine and one segment, there is no
   discovery, and nothing is chosen for you.
 - **Two printers on one segment, or one printer on two.** A segment is shown by one binding and a printer
@@ -966,7 +977,11 @@ sees exactly what it saw before this feature existed.
   reason the word exists: DDP puts the panel into the controller's own live mode for the minute the word
   holds, which is what a datagram does by definition. It is not a JSON `{"live": true}` write — the client
   never sends that, and never touches a preset or a playlist. When the hold ends the module stops pushing,
-  the controller drops live mode 2500 ms later, and its own segments are drawn again.
+  asks the controller to leave realtime with one `{"live": false}` body, and writes the steady frame in the
+  same pass, so the panel is showing it about a second later rather than when the controller's own timeout
+  runs out — twenty-five seconds on this operator's controllers, where 0.10.1 assumed two and a half. A
+  controller that ignores the ask is waited out for its own hold, and the module's log says which path it
+  took.
 - **Prusa's cloud.** It makes no outbound call to Prusa's servers; it reads what the Connect instance in
   front of it knows.
 

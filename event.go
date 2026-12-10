@@ -464,9 +464,9 @@ type heldEvent struct {
 	took *takenLight
 
 	// frame is the picture the panel was given when the hold started, and repush is when the
-	// next repeat of it is due. A still picture has to outlive the controller's realtime
-	// timeout, so it is pushed again every pixelRepeat for as long as the hold lasts — see
-	// pixels.go for the rate and the arithmetic behind it.
+	// next repeat of it is due. A still picture has to outlive the controller's own realtime
+	// hold, so it is pushed again every repeat for as long as the hold lasts — see pixels.go for
+	// the rate and the arithmetic behind it.
 	frame  []wled.RGB
 	repush time.Time
 
@@ -676,7 +676,7 @@ func (w *writer) deliverEvent(ctx context.Context, ev event) error {
 
 	if w.held != nil {
 		w.held.frame = frame
-		w.held.repush = w.now().Add(pixelRepeat)
+		w.held.repush = w.now().Add(w.repeat())
 	}
 
 	return nil
@@ -806,6 +806,11 @@ func (w *writer) paintEvent(ctx context.Context, ev event) ([]wled.RGB, error) {
 		return nil, fmt.Errorf("the %q %s was not drawn: %s reports no matrix, and a picture needs one",
 			ev.label(), ev.noun(), w.where)
 	}
+
+	// How long this controller keeps drawing a pushed picture, read from the controller once per
+	// light: the repeat that keeps the picture alive and the wait the hand-back falls back to are both
+	// chosen against it, and the 2500 ms default is only what a controller that cannot be asked gets.
+	w.noteLiveHold(ctx)
 
 	frame, err := ev.draw(geometry, w.now())
 	if err != nil {

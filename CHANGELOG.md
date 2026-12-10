@@ -10,6 +10,40 @@ refusal. Name the route and the setting key, never a function or a file.
 A change that has landed but has not been released sits under `Unreleased` at
 the top, and `version:` in `module.yaml` is the newest released heading below it.
 
+## 0.10.2 — 2026-12-10
+
+**A picture that ends leaves both lights on the new colour within about a second, and a dialog reaches them
+within about a second of the machine raising it.** No option is added, no route, no port and no egress
+entry: `module.yaml`'s `sends`, options, ports and egress entries are byte for byte what 0.10.1 shipped.
+What changes in the manifest is its `version:` — so **re-add the module after upgrading**, as after every
+release whose manifest moves.
+
+- **The panel's stale picture is ended instead of waited out.** While a picture holds a panel the module
+  pushes it as pixels, and it used to stop pushing and wait 2,500 ms for the controller to leave live mode.
+  Both of this operator's controllers hold for **25 seconds** — `if.live.timeout: 25` in `/json/cfg`, on
+  `10.0.0.136` and on `10.0.0.253` — so a panel stayed on the last pushed picture for twenty-five seconds
+  while the strip beside it had already changed. The hand-back now asks the controller to leave realtime
+  (one `{"live": false}` body) and writes the steady frame in the same pass, then reads `/json/info` to
+  prove it. A controller that refuses or ignores the ask is waited out for **its own** hold, read from it,
+  and the log says which path was taken. With the cause gone the panel is on the new colour about a second
+  later, not twenty-five.
+- **A dialog outranks a job that has not started, and it is known within a second.** The error colour and
+  the dialog's reason already won over the job once the module knew about the dialog; the module learned it
+  from the fifteen-second device read. On the operator's own panel, in a one-second capture on 2026-12-10,
+  a `13805` dialog was open at 14:34:48 and the light was still `starting` in amber at 14:34:49, going red
+  only at 14:35:03. The dialog now comes from the machine's own state tree as the telemetry stream moves it
+  — a window a second — so the red is on both lights within about a second of the code appearing.
+- **A dialog that has been answered stops holding the light within about a second.** The same capture had
+  the dialog cleared at 14:35:26 and the light still red at 14:35:33, back to the job's amber at 14:35:34.
+  The accumulated state tree now drops the dialog's paths when a device read carries none, and a window
+  that publishes them as null clears them, so the light follows the machine rather than the host's reading
+  of it.
+- **A panel's own segment takes the frame's colour when the frame changes.** A composed picture wrote its
+  establishing body once, when it took the panel, so a dialog opening on a running print left the panel's
+  `/json/state` segment in the amber of the frame before it — measured at `210,165,0` on `10.0.0.136`
+  through a whole dialog while the strip was `200,0,0` — and the colour the panel rests in when the stream
+  ends was the stale one. The body is now rewritten when the frame's colour moves, and only then.
+
 ## 0.10.1 — 2026-12-10
 
 **One frame reaches every light in one colour, and a dialog's code now says what is wrong instead of

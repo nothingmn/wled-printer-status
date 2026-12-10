@@ -306,7 +306,7 @@ func (w *writer) repaintNow(ctx context.Context, sc scene) refreshDone {
 				"%s did not take the picture: %v", w.where, err)}
 		}
 
-		w.composed = &composedPanel{picture: picture, repaint: w.now().Add(pixelRepeat)}
+		w.composed = &composedPanel{picture: picture, repaint: w.now().Add(w.repeat()), bodyColour: picture.frame.Colour}
 		w.overwritten = false
 
 		return refreshDone{outcome: refreshRefreshed, wrote: refreshWrotePixels}
@@ -322,7 +322,7 @@ func (w *writer) repaintNow(ctx context.Context, sc scene) refreshDone {
 	// the frame, taken there rather than here so this answer is not held open by it.
 	if w.composed != nil {
 		w.composed = nil
-		w.handedBack = true
+		w.handback = handback{owed: true}
 	}
 
 	w.overwritten = false

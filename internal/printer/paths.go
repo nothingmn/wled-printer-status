@@ -77,6 +77,11 @@ const (
 	PathDialogCode  = "/dialog/code"
 	PathDialogTitle = "/dialog/title"
 	PathDialogText  = "/dialog/text"
+
+	// dialogPathRoot is the prefix of every one of them: the subtree a device read drops when the
+	// host no longer holds a dialog, so that a code the machine published once does not outlive the
+	// question it was asking. See State.forgetDialog.
+	dialogPathRoot = "/dialog/"
 )
 
 // The state machine values PathState and PathJobState carry. They are named

@@ -339,10 +339,23 @@ type writer struct {
 	// can hand the writer a recorder instead of a socket. prepare sets it to dialPixels.
 	dialPixels func(address string, pixels int) (pixelPush, error)
 
-	// handedBack is set when a hold that pushed pixels ends, so that the frame written after it
-	// is followed by one read of what the controller says about realtime — the hand-back's only
-	// proof, because a datagram cannot be read back. See pixels.go.
-	handedBack bool
+	// handback is what this writer owes a controller after a picture held the light, and how far it
+	// has got through it. It is three facts of one errand rather than three flags of their own: a
+	// hold that pushed pixels ended and the frame after it is the hand-back; the controller has been
+	// asked to leave realtime for it, once; and it left, which is what makes the frame the visible
+	// picture instead of something written behind a stale one. See pixels.go's leaveRealtime and
+	// confirmHandback.
+	handback handback
+
+	// liveHold is how long the controller said it keeps drawing a pushed picture, and 0 means it has
+	// not said. holdRead says it has been asked, which is what keeps the read to one per light.
+	//
+	// The figure is a setting on the controller — cfg.if.live.timeout, in seconds — and not a
+	// constant of the firmware: the default is 2500 ms and both of this operator's controllers answer
+	// 25. A repeat chosen against the wrong one and a hand-back that waited the wrong one out are the
+	// delay this pair exists to end.
+	liveHold time.Duration
+	holdRead bool
 
 	// overwritten says that a picture which is not a frame took the light, so that `last` — the
 	// frame the strip did take, and the moment it took it — is not read as a description of the
@@ -409,6 +422,18 @@ type writer struct {
 	wake chan struct{}
 }
 
+// handback is one hand-back's state: a hold that pushed pixels has ended and the frame after it is
+// what takes the light back, the controller has been asked to leave realtime for it, and it left.
+//
+// owed is set where a hold ends and read by the pass that writes the frame; asked and left are set
+// by that pass's one ask (pixels.go's leaveRealtime) and read once the frame has landed, because the
+// proof belongs to the write and not to the ask.
+type handback struct {
+	owed  bool
+	asked bool
+	left  bool
+}
+
 // holding is what one light is showing instead of its steady frame, as the thumbnail route reads it.
 //
 // Exactly one of the four is ever set, and the zero value means "the steady frame is what is on the
@@ -431,13 +456,19 @@ type holding struct {
 // composedPanel is the picture the panel is holding as pixels this module drew, and when the next
 // push of it is due.
 //
-// The push is not a repaint of something that changed: it is what keeps live mode alive, because
-// this firmware leaves realtime 2500 ms after the last datagram and draws its own segments again.
-// So a composed picture costs one push a second for as long as a print runs, and the arithmetic is
-// in pixels.go beside pixelRepeat.
+// The push is not a repaint of something that changed: it is what keeps live mode alive, because a
+// controller leaves realtime after its own hold of silence and draws its own segments again. So a
+// composed picture costs one push a second for as long as a print runs — the rate is chosen against
+// the hold read from the controller, and the arithmetic is in pixels.go beside pixelRepeat.
 type composedPanel struct {
 	picture panelPicture
 	repaint time.Time
+
+	// bodyColour is the colour the establishing body under this picture was written in: the frame's
+	// colour at the moment the picture took the panel. A frame whose colour moves — a dialog opening
+	// on a running print — has to take the panel's own segment with it, and this is what says whether
+	// the body needs rewriting. See repeatComposed.
+	bodyColour wled.RGB
 }
 
 // newWriter prepares a writer for one controller's whole strip. It sends nothing until run
@@ -715,7 +746,7 @@ func (w *writer) run(ctx context.Context) {
 						w.held.pushFails++
 					}
 
-					w.held.repush = w.now().Add(pixelRepeat)
+					w.held.repush = w.now().Add(w.repeat())
 				}
 
 				// The steady frame waits in the slot, newest first, for the event's own
@@ -754,7 +785,7 @@ func (w *writer) run(ctx context.Context) {
 			w.holding.Store(nil)
 
 			if w.held.frame != nil {
-				w.handedBack = true
+				w.handback = handback{owed: true}
 			}
 
 			w.held = nil
@@ -824,8 +855,10 @@ func (w *writer) run(ctx context.Context) {
 		}
 
 		// A composed picture — a bar, digits, a job's name — is pixels this module drew, and
-		// this firmware draws pixels only while a stream is live: it leaves realtime 2500 ms
-		// after the last datagram. So a panel holding one is pushed again every pixelRepeat
+		// a controller draws pixels only while a stream is live: it leaves realtime after its
+		// own hold of silence, which is 2500 ms by the firmware's default and 25 s on this
+		// operator's controllers, and which the module reads from it. So a panel holding one is
+		// pushed again every pixelRepeat
 		// for as long as the picture is the one the layout draws, and a pass with nothing new
 		// from the printer waits for that push rather than for the heartbeat. The frames the
 		// driver keeps deciding wait in the one slot, newest first, exactly as they do behind an
@@ -844,7 +877,7 @@ func (w *writer) run(ctx context.Context) {
 				// controller afterwards, past the firmware's own timeout, and prove it left
 				// realtime — the only proof this transport allows.
 				w.composed = nil
-				w.handedBack = true
+				w.handback = handback{owed: true}
 				frame = &picture.frame
 			} else {
 				if frame == nil {
@@ -867,7 +900,7 @@ func (w *writer) run(ctx context.Context) {
 				// skipped it would stand at the moment the picture was first established — which
 				// is the "4 minutes ago" a panel showed during a print while the strip beside it
 				// read twenty-six seconds.
-				if err := w.report(func() error { return w.repeatComposed(picture) }); err != nil {
+				if err := w.report(func() error { return w.repeatComposed(ctx, picture) }); err != nil {
 					if ctx.Err() != nil {
 						return
 					}
@@ -894,7 +927,7 @@ func (w *writer) run(ctx context.Context) {
 				failures, retryAt = 0, time.Time{}
 
 				w.composed.picture = picture
-				w.composed.repaint = w.now().Add(pixelRepeat)
+				w.composed.repaint = w.now().Add(w.repeat())
 
 				// The plain path's memory is not evidence about pixels: it compares the colour
 				// and the fill of a frame, and neither is what is on the panel.
@@ -943,7 +976,7 @@ func (w *writer) run(ctx context.Context) {
 
 			failures, retryAt = 0, time.Time{}
 
-			w.composed = &composedPanel{picture: picture, repaint: w.now().Add(pixelRepeat)}
+			w.composed = &composedPanel{picture: picture, repaint: w.now().Add(w.repeat()), bodyColour: picture.frame.Colour}
 			last, lastOK = nil, w.now()
 
 			continue
@@ -990,6 +1023,17 @@ func (w *writer) run(ctx context.Context) {
 			continue
 		}
 
+		// A hand-back asks the controller to leave realtime before this frame goes out, so that the
+		// frame is what the panel shows rather than written behind the last picture pushed into it —
+		// a live controller draws its live buffer over its own segments whatever this module writes.
+		// The ask is once per hand-back and not once per attempt: a write that fails is retried, and a
+		// second ask for the same hand-back would be a second write to a controller that has already
+		// answered. See pixels.go's leaveRealtime for what is done with the answer.
+		if w.handback.owed && !w.handback.asked {
+			w.handback.asked = true
+			w.handback.left = w.leaveRealtime(ctx)
+		}
+
 		if err := w.deliver(ctx, *frame); err != nil {
 			if ctx.Err() != nil {
 				return
@@ -1020,14 +1064,16 @@ func (w *writer) run(ctx context.Context) {
 		// be suppressed as already shown again.
 		w.overwritten = false
 
-		// The frame that takes the light back from a held word is written; now the controller is
-		// read once to prove it left realtime. A JSON state write does not end live mode by
-		// itself — measured on this panel — so the read is taken after the firmware's own
-		// timeout, which is why it lives there and not here.
-		if w.handedBack {
-			w.handedBack = false
+		// The frame that takes the light back from a held picture is written. What is left to prove
+		// depends on what the controller did with the ask: where it left realtime, the frame is already
+		// the visible picture and this says so; where it did not, the read waits out the controller's
+		// own hold — the one it reported, not a constant — and says which path was taken.
+		if w.handback.owed {
+			left := w.handback.left
 
-			w.confirmHandback(ctx)
+			w.handback = handback{}
+
+			w.confirmHandback(ctx, left)
 		}
 	}
 }
@@ -1426,20 +1472,46 @@ func (w *writer) enterComposed(ctx context.Context, picture panelPicture) error 
 	return err
 }
 
-// repeatComposed draws the composed picture again at this moment and pushes it.
+// repeatComposed draws the composed picture again at this moment and pushes it, and rewrites the
+// body underneath it when the frame's colour has moved since that body was written.
 //
-// The push is what keeps live mode alive: 2500 ms of silence and this firmware goes back to drawing
-// its own segments, which on this panel is one rectangle in the background colour. The picture is
+// The push is what keeps live mode alive: a controller's own hold of silence and it goes back to
+// drawing its own segments, which on this panel is one rectangle in the background colour. The picture is
 // drawn again rather than pushed from the bytes of the last push because the rotation is read from
 // the clock — the half that takes the panel changes on its own interval, and a repeat that re-sent
 // old bytes would hold the digits until the printer's progress next moved.
-func (w *writer) repeatComposed(picture panelPicture) error {
+func (w *writer) repeatComposed(ctx context.Context, picture panelPicture) error {
 	pixels, err := picture.draw(w.paintPanel())
 	if err != nil {
 		return fmt.Errorf("the composed frame was not drawn: %w", err)
 	}
 
+	// The establishing body is written once, when the picture takes the panel, and it is the colour
+	// the panel's own segment rests in whenever realtime ends. A frame whose colour has moved since
+	// is a picture in one colour on the strip and another on the panel's segment: measured on the
+	// operator's panel on 2026-12-10, where a dialog opened on a running print, the strip went to the
+	// error red and the panel's segment stayed the amber of the frame before it for the whole
+	// dialog. So the body is rewritten when the colour changes and only then — one extra small body
+	// on a state change, which is the same cost as the colour change on the strip beside it.
+	if w.composed != nil && w.composed.bodyColour != picture.frame.Colour {
+		if err := w.light.SetSegments(ctx, composedBody(w.paintPanel(), picture.frame.Colour)); err != nil {
+			return err
+		}
+
+		w.composed.bodyColour = picture.frame.Colour
+	}
+
 	return w.pushWord(pixels)
+}
+
+// composedBody is the one JSON body a composed picture needs underneath it: segment 0 the whole
+// panel and drawn, in the frame's own colour, with no name and segment 1 switched off.
+//
+// It is establishingBody and not a second encoder, because the picture's establishment and its
+// restatement have to be the same body: two functions agreeing about a body is a claim that stops
+// being true the first time one of them is edited.
+func composedBody(geometry panel, colour wled.RGB) []wled.SegmentWrite {
+	return establishingBody(geometry, "", true, colour)
 }
 
 // paintBorrowed draws one frame into the one segment this module borrowed, and into no

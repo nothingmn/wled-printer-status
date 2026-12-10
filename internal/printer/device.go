@@ -89,6 +89,89 @@ func dialogFromDevice(device deviceapi.Device) *Dialog {
 	return &held
 }
 
+// dialog is what the machine's screen is waiting on a person for at this moment, and nil when it
+// waits for nothing.
+//
+// It is asked of the accumulated tree first and of the record second, and that order is the whole
+// of the fix this function exists for. The record is read every fifteen seconds, so a dialog known
+// only from there reached the light fifteen seconds after the machine raised it — measured on the
+// operator's own panel on 2026-12-10, a `13805` dialog open at 14:34:48 and the light still amber
+// at 14:35:03 — and stayed for up to another fifteen after the machine dropped it. The tree is fed
+// by the telemetry stream, a window a second, and `/dialog/code` is a path the machine publishes
+// like any other: it arrives and clears at that rate, so the light follows the machine rather than
+// the host's reading of it.
+//
+// The record still answers: a machine that reports the dialog only in the request that reads it
+// shows up here through the record's own field, and the record's fields fill in whichever of the
+// code, the heading and the body the tree is silent about. See dialogFromDevice for why the two
+// sources are both read at all.
+func (s State) dialog() *Dialog {
+	fromTree, told := dialogSubtree(s.tree)
+	held := s.record.Dialog
+
+	// The tree has been told something about a dialog — even if what it says is that there is none,
+	// which is what a null on every path means — so it answers, and the record only fills the gaps.
+	if told {
+		if fromTree == nil {
+			return nil
+		}
+
+		if held != nil {
+			if fromTree.Code == "" {
+				fromTree.Code = held.Code
+			}
+
+			if fromTree.Title == "" {
+				fromTree.Title = held.Title
+			}
+
+			if fromTree.Text == "" {
+				fromTree.Text = held.Text
+			}
+		}
+
+		return fromTree
+	}
+
+	return copyDialog(held)
+}
+
+// dialogSubtree reports the dialog the accumulated tree holds, and whether it holds the subtree at
+// all.
+//
+// The second answer is what tells "the machine cleared the dialog" from "the machine has never said
+// anything about one". Both read as no dialog, but the first has to outrank a record that has not
+// caught up yet, and the second has to leave the record free to say there is one — which is the
+// difference between a light that follows the machine and a light that flickers red for a second
+// every time a record read arrives.
+func dialogSubtree(tree map[string]json.RawMessage) (*Dialog, bool) {
+	if held := dialogInState(tree); held != nil {
+		return held, true
+	}
+
+	for _, path := range []string{PathDialogCode, PathDialogTitle, PathDialogText} {
+		if _, ok := tree[path]; ok {
+			return nil, true
+		}
+	}
+
+	return nil, false
+}
+
+// forgetDialog drops the accumulated dialog subtree: the host no longer holds a dialog, so the
+// paths it published while one was up are not facts about the printer any more.
+//
+// It is called from a record read and from nowhere else. A telemetry window must not do it — the
+// very window that carries `/dialog/code` would drop it in the same breath, and the light would
+// flicker red-on, red-off a second at a time — which is why this is not part of put.
+func (s *State) forgetDialog() {
+	for path := range s.tree {
+		if strings.HasPrefix(path, dialogPathRoot) {
+			delete(s.tree, path)
+		}
+	}
+}
+
 // dialogInState reads the reserved dialog subtree of the state tree, and nil when
 // the machine is showing nothing there.
 //
