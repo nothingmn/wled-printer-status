@@ -4032,6 +4032,305 @@ and the binary is `edc50bf4…`, both the digests the running instance held when
 document proves the way back by hash rather than by name. The way back is two halves — the store put back first,
 then the release re-staged with `module add -approve -settings` and **one** restart.
 
+## 19. `0.10.2`: a dialog read from the stream, and a picture that ends in a second
+
+**The release exists to meet one sentence the operator said: "max 10 seconds to change the state to be
+correct after an event."** Four changes are under that sentence and they are one declaration, not four:
+a **dialog is read from the printer's telemetry stream**, a window a second, instead of waiting on the
+fifteen-second periodic read; **a dialog outranks a job-starting phase**, so a machine that begins to heat
+while its screen is waiting on a person shows the question and not the progress; **the panel's own segment
+takes the frame's colour**, so the colour the segment falls back to when realtime ends is the colour the
+frame decided; and **a picture that ends ends the controller's realtime mode** instead of waiting out the
+controller's own hold. That last one was the 25-second tail: both of the operator's controllers answer
+`if.live.timeout: 25` — twenty-five thousand milliseconds, not the twenty-five hundred the code assumed — so
+a finished picture sat on the panel while the strip beside it had already moved on. The five light slots,
+the five egress entries and the two ports are unchanged, and no route is added or removed: the manifest's only
+changed line is the version, and `openapi.json` is untouched.
+
+**Both halves of the version moved together, and no tag exists.**
+
+```console
+$ grep -n '^version:' module.yaml
+17:version: 0.10.2
+$ grep -n 'release = extension.Version' main.go
+129:	release = extension.Version("0.10.2")
+$ git tag --list 'v0.10*'
+v0.10.0                                    # v0.10.1 and v0.10.2 are both untagged
+$ git diff c4dd557..8a59b44 -- module.yaml | grep '^[+-][^+-]'
+-version: 0.10.1
++version: 0.10.2
+$ git diff --name-only c4dd557..8a59b44 -- openapi.json | wc -l
+0                                          # no route added or removed
+$ grep -c '^  - option: light' module.yaml
+5
+```
+
+**The release is nineteen files changed and 1,699 lines added**, of which the ones that decide the behaviour
+are `internal/printer/device.go` (the dialog read out of the stream), `internal/wled/live.go` (leaving
+realtime), `pixels.go` (the body under a picture, rewritten when the frame's colour moves) and
+`internal/ddp/ddp.go`:
+
+```console
+$ git diff --stat c4dd557..8a59b44 | tail -1
+ 19 files changed, 1699 insertions(+), 99 deletions(-)
+```
+
+**The gates were clean on the committed commit, from `git archive 8a59b44`.** The tree had no uncommitted
+tracked change, the export was 187 files, and each gate ran in `golang:1.26.11` as uid `1000`. `go.mod`
+replaces the SDK with `./.core/sdk`, and `.core` is a gitignored symlink, so the export carries no SDK: it was
+supplied by mounting the core checkout at `/work/prusa-connect` and creating `.core -> /work/prusa-connect` in
+the export.
+
+```console
+$ gofmt -l .                      # printed nothing
+$ go build ./...                  BUILD_OK
+$ go vet ./...                    VET_OK
+$ go test ./... -count=1
+ok  github.com/nothingmn/wled-printer-status            7.359s
+ok  github.com/nothingmn/wled-printer-status/internal/ddp     0.006s
+ok  github.com/nothingmn/wled-printer-status/internal/matrix    0.004s
+ok  github.com/nothingmn/wled-printer-status/internal/printer    0.005s
+ok  github.com/nothingmn/wled-printer-status/internal/render    0.005s
+ok  github.com/nothingmn/wled-printer-status/internal/text    0.004s
+ok  github.com/nothingmn/wled-printer-status/internal/wled    0.253s
+```
+
+**The browser half is unchanged for the fourth release running**, so it is the running bundle copied and
+proved by digest rather than rebuilt. `git diff --stat c4dd557..8a59b44 -- ui/` is empty, and the copy out of
+`/config/config.d/wled-release-1c4323e/ui/` carries the two digests `0.10.1` served, byte for byte:
+
+```console
+$ git diff --stat c4dd557..8a59b44 -- ui/          # printed nothing
+$ sha256sum release/ui/index.js release/ui/locales/en.json
+800e3992eae578f978e15bb701a92c35ca88eab154c2785b3890fdcd44455f6a  release/ui/index.js
+19924148a6f00bd6ecf5689ae62eccaf788e09858c93150816bc5d2fdf9c8e96  release/ui/locales/en.json
+```
+
+**The release directory is ten files and `checksums.txt`, and the manifest in it is the commit's
+`module.yaml` by hash and not by the directory's name.** It is `264a116c…`, byte-identical to
+`git show 8a59b44:module.yaml`, and it says `version: 0.10.2`.
+
+| file | bytes | sha256 |
+|---|---|---|
+| `CHANGELOG.md` | 93,163 | `76665811851240b7063dff39d7c3e6ceda3f1d2704c4be0d62422db998c420d9` |
+| `LICENSE` | 1,069 | `5922decdb71cc6bd930fe689cb1e2d55fd8b7d9ceb198245ce67d9eec4474c8e` |
+| `module.yaml` | 16,842 | `264a116c15be9e8ccaf9fd7c3383883b5696dd8eb85ea81f0f8c59868355bd7a` |
+| `README.md` | 67,274 | `c32cb3db5798c332fb60e5be07a507d147936b5f65cde2cb5fabc06b8d775dba` |
+| `ui/index.js` | 305,175 | `800e3992eae578f978e15bb701a92c35ca88eab154c2785b3890fdcd44455f6a` |
+| `ui/locales/en.json` | 57,608 | `19924148a6f00bd6ecf5689ae62eccaf788e09858c93150816bc5d2fdf9c8e96` |
+| `wled-printer-status_darwin_arm64` | 11,641,698 | `8647121eaf6760e86c714bb4d7bd9d3e10ca1b7a209f7c567b3030611109fe46` |
+| `wled-printer-status_linux_amd64` | 12,182,333 | `cb7b6142e9c3e2feb40faefd77718871ca953edeed853b0f4822e8c776c3c96c` |
+| `wled-printer-status_linux_arm64` | 11,336,441 | `ee83331f1db98c6679ec9712dae9c9d0f5a099c02b445e954ff51da8b8cbc4d0` |
+| `wled-printer-status_windows_amd64.exe` | 12,362,752 | `32110fb9cb3fde47747a12df0e917b7d7115017defa8247315ef09b7cada86f3` |
+
+```console
+$ docker exec -u 10001 prusa_connect sh -c 'cd /config/config.d/wled-release-8a59b44 && id -u && sha256sum -c checksums.txt; echo EXIT=$?'
+10001
+CHANGELOG.md: OK
+LICENSE: OK
+module.yaml: OK
+README.md: OK
+ui/index.js: OK
+ui/locales/en.json: OK
+wled-printer-status_darwin_arm64: OK
+wled-printer-status_linux_amd64: OK
+wled-printer-status_linux_arm64: OK
+wled-printer-status_windows_amd64.exe: OK
+EXIT=0
+```
+
+**The linux binary is `cb7b6142…` at 12,182,333 B, and it is the digest `resources.json` records as the
+service checksum**: the file the release holds, the file the core copied into `modules/`, and the
+declaration's own record of it are one hash.
+
+```console
+$ python3 -c '…'   # the declaration, read out of config/config.d/resources.json
+version: 0.10.2  constraint: 0.10.2  source: /config/config.d/wled-release-8a59b44
+service checksum: sha256:cb7b6142e9c3e2feb40faefd77718871ca953edeed853b0f4822e8c776c3c96c
+config: {"light1_address": "http://10.0.0.136", "light2_address": "http://10.0.0.253", "light3_address": "", "light4_address": "", "light5_address": ""}
+```
+
+**Staged as uid 10001, installed with `-settings`, one restart.** The settings document is
+`/config/config.d/wled-settings-8a59b44.json`, 157 B, `67708f23…` — the same document `0.10.1` was installed
+with, because the five options did not change and this is not a new approval:
+
+```console
+$ docker exec prusa_connect sha256sum /config/config.d/wled-settings-8a59b44.json
+67708f2378b298a69573b1159644b63a7814b4e00acdef69dadbe5c5add25a61  /config/config.d/wled-settings-8a59b44.json
+```
+
+```console
+$ docker exec prusa_connect /prusa_connect module add \
+    github.com/nothingmn/wled-printer-status@0.10.2 \
+    -from /config/config.d/wled-release-8a59b44 \
+    -approve -settings /config/config.d/wled-settings-8a59b44.json
+installed com.github.aux.nothingmn.wled-printer-status/wled-printer-status as sink:wled-printer-status
+  files       config/config.d/modules/wled-printer-status
+  namespace   com.github.aux.nothingmn.wled-printer-status
+  checksums   10 files verified against checksums.txt
+  setting     light1_address (url, no default). The address of a WLED controller on plain http, port 80 — …
+  …  (the five settings, and the five egress entries)
+  granted     org:local#viewer@sink:wled-printer-status for observe. The viewer role also carries view_resource, read_storage
+  may check   whether a person may configure_resource (checks)
+  may check   whether a person may operate_resource (checks)
+  memory      32 MiB, set by the author (memory_mib)
+  enabled     yes
+```
+
+The install command exited `0`. **Exactly one `docker restart prusa_connect`** followed, and the module was
+serving `0.10.2` one and a half seconds later:
+
+```console
+$ docker inspect -f 'StartedAt={{.State.StartedAt}} RestartCount={{.RestartCount}} Health={{.State.Health.Status}}' prusa_connect
+StartedAt=2026-12-10T21:45:36.82020302Z RestartCount=0 Health=healthy
+$ docker logs prusa_connect | grep 'wled-printer-status 0.10.2 is serving on stdio'
+time=2026-12-10T21:45:38.934Z level=INFO msg="wled-printer-status 0.10.2 is serving on stdio as pid 58"
+time=2026-12-10T21:45:39.065Z level=INFO msg=readiness ready=true serving=7 declared=7 instances="[storage:local=ready/required sink:bedmesh=ready/optional …]"
+```
+
+### The proofs, each with its answer
+
+| read | answer |
+|---|---|
+| `GET …/status` | `200`, `build` `{"version":"0.10.2","contract":1,"store_schema":10,…}`, **two** bindings, `last_send.ok: true` on both, `Hermes MK4` `connected: true` |
+| `GET …/frames` | `200`, `count: 2`: the panel **256**×**64**, 244 B; the strip **10**×**1**, 87 B, and the strip's picture is **segment 2** |
+| `GET …/lights` | `200`, `slot_count: 5`, slots 1 and 2 `filled: true` (`http://10.0.0.136`, `http://10.0.0.253`), slots 3, 4 and 5 empty |
+| `GET /api/v1/readiness` | `200`, `ready: true`, `serving 7 declared 7`, `blocked: []` |
+| the store | `version 10`, 2,259 B, `c80b4238…a8979` — unchanged from before the install |
+| the module's errors | `docker logs prusa_connect \| grep wled-printer-status \| grep -c level=ERROR` → `0` |
+
+### The three minutes, and the one thing that was not there
+
+**No event occurred inside the sample, so the operator's bound was not measured.** The printer was already
+in a dialog when the restart happened — `Hermes MK4` went `ATTENTION` at `21:41:20Z` and did not leave it — so
+the state was already correct when the sample opened and stayed correct: there was no transition to time.
+**The bound is unverified until a dialog opens or closes while somebody is watching.** What the window does
+prove is that the state was steady and that all three surfaces agreed on it, which is a different claim from
+becoming correct quickly, and it is the claim made below.
+
+**The dialog's own code was not readable from this host.** No route on the module or the core serves the
+printer's state tree, so `/dialog/code` — the value the module reads out of the telemetry stream through
+`PathDialogCode` — is visible here only as its effect: the module's frame carries `reason: dialog`, which is
+the decision that code produced. The last code the farm named was **`13805`**, the filament question, in
+`telegram-printer-farm`'s log at `21:40:29Z` when it answered an earlier instance of it; whether the dialog up
+during this sample was the same code is **unverified**, because the dialog was not answered and no log line
+names it again.
+
+180 readings, one a second, from `21:45:37Z` to `21:48:36Z`, recording the printer state, each binding's frame
+colour and the reason behind it, the panel's own segment 0, the panel's `/json/info` `live`, and the strip's
+segment 2:
+
+| what changed | when | reading |
+|---|---|---|
+| module not yet serving | `21:45:37Z`–`21:45:39Z` | `/status` answers `RESOURCE_NOT_READY` (3 readings); the panel's segment 0 is already `[200,0,0]`, left there by `0.10.1`; the strip is still on its own `[8,255,0]` |
+| serving, dialog held | `21:45:40Z` | `ATTENTION`, `reason: dialog`, frame `rgb(200,0,0)`, panel segment 0 `[200,0,0]`, panel `live=true` |
+| strip borrowed its segment | `21:45:43Z` | both bindings `reason: dialog`; strip segment 2 `[200,0,0]`, the frame's colour |
+| nothing | `21:45:43Z` → `21:48:36Z` | **174 readings, all five surfaces identical in every one**: `ATTENTION`, `dialog`, `200,0,0` on frame, panel and strip, `live=true` |
+
+```console
+$ python3 … # the transition scan over the 180 rows: every distinct combination, in order
+2026-12-10T14:45:37.059-07:00 state=ERR:HTTPError  s136=200,0,0  s253=8,255,0
+2026-12-10T14:45:40.985-07:00 state=ATTENTION  r136=dialog  f=200,0,0  s136=200,0,0  s253=ERR:timeout  live=True
+2026-12-10T14:45:43.278-07:00 state=ATTENTION  r136=dialog  r253=dialog  f=200,0,0  s136=200,0,0  s253=200,0,0  live=True
+```
+
+**The three surfaces agreed at every reading after the module came up — 174 of 174 — and this is the half of
+the release that can be checked without an event.** The module's frame, the panel's own segment and the strip's segment carry the same
+`rgb(200,0,0)` while the dialog is up — which is the `0.10.2` fix, because the panel's segment is now rewritten
+the moment the frame's colour moves rather than resting in the colour of the frame before it. The three rows
+where the strip answered nothing are the strip's own web server failing to answer a `GET /json/state` inside
+two seconds at `21:45:41Z`, `21:46:31Z` and `21:47:09Z`; the module's `last_send.ok` for that controller is
+`true` throughout, and every neighbouring reading is `200,0,0`.
+
+**A longer window changed nothing, which is the honest answer to the operator's sentence.** A second sample
+of **900 readings over fifteen minutes**, from `21:49:02Z` to `22:04:01Z`, recorded the same five surfaces:
+**899 of 900** agree on `ATTENTION`, `dialog`, `rgb(200,0,0)` and `live=true`, and the one that does not is a
+single strip read timing out at `21:53:34Z`. The printer never left the dialog, so **neither direction of the
+bound has a measured number**: into a dialog, and out of one, are both still untimed.
+
+**What can be timed is the module's own leg, and it is under a millisecond.** Each binding stamps the moment it
+took the reading and the moment it pushed the frame, so the two are comparable inside one process: over the 177
+readings of the three-minute window where the module was serving, the push follows the reading by **0.0001 s
+typical and 0.0009 s at worst**. That is the module's half only — it does not include the printer's telemetry
+reaching this host, nor the controller applying what it is sent — so it says the release is not the slow part,
+not that ten seconds was met.
+
+**The one transition the deploy did produce was its own start, and it beat the bound.** From the first serving
+line at `21:45:38.934Z` the panel carried the dialog picture at `21:45:40.112Z` and the strip its segment at
+`21:45:41.850Z` — **1.2 s and 2.9 s**, both inside ten. That is a start-up and not a printer event, so it is
+evidence that the path is short, not evidence that an event is caught in ten seconds.
+
+**The panel is being sent red words on black, not a black rectangle, and the picture route says otherwise.**
+Assembled out of the datagrams the module actually pushed — 490 DDP packets over eleven seconds, all to
+`10.0.0.136` — one frame is **748 pixels of `(200,0,0)` on a black body**, pushed again every second:
+the dialog's words in the frame's own colour. `GET …/frames` renders the same frame as **16,384 pixels of
+black**, so a reader who checks the panel through `/frames` during a dialog would conclude the panel is dark
+when it is not. The route is a rendering of the frame and not the bytes pushed, and that difference is recorded
+here rather than fixed in a release nobody asked for.
+
+```console
+$ python3 … /tmp/ddp0102/ddp.pcap
+udp packets 490
+by destination {'10.0.0.136': 490}
+=== 10.0.0.136 : 11 frame windows
+  t=…373.0 distinct=2 top=[((0, 0, 0), 15636), ((200, 0, 0), 748)]
+  t=…374.0 distinct=2 top=[((0, 0, 0), 15636), ((200, 0, 0), 748)]
+```
+
+**Memory is inside the declaration with room.** The manifest declares 32 MiB; measured with two bindings
+holding a dialog, the process is 15,352 kB, and that is also its high-water mark.
+
+```console
+$ docker exec prusa_connect grep -E 'VmRSS|VmHWM|VmSize' /proc/58/status
+VmSize:  1268328 kB
+VmHWM:      15352 kB
+VmRSS:      15352 kB
+```
+
+15,352 kB is **15.0 MiB against the 32 MiB cap**. `VmSize` is 1,238 MiB and is not consumed memory: it is the
+reserve the Go runtime maps and never touches.
+
+**The store came back byte-identical and did not step.** `grep -c "was upgraded"` over the container's log
+answers `0`, the store is 2,259 B on both sides, and the start line says the set it runs is the store's own:
+
+```console
+$ docker exec prusa_connect sha256sum /config/config.d/module-data/wled-printer-status/config.json
+c80b42384b37a230ff56a2e06971cf623e25af2f9c21ea9c8a465356872a8979  …/config.json
+$ docker logs prusa_connect | grep 'wled-printer-status: the set this start runs'
+… level=INFO msg="wled-printer-status: the set this start runs is the one in this module's own store at /config/config.d/module-data/wled-printer-status/config.json, schema version 10 (2 bindings); the settings are a migration source and are not applied again"
+```
+
+**One preview was refused before anything was dialled**, naming a controller this instance does not drive, and
+both lights' `last_send` stamps and the store's hash were taken either side of it. No preview was run against a
+real light and neither light's configuration was written.
+
+```console
+$ curl -s -w 'HTTP=%{http_code}' -X POST '…/preview-finished?light=http%3A%2F%2F10.0.0.199'
+HTTP=404
+{"code":"com.github.aux.nothingmn.wled-printer-status/CONTROLLER_NOT_FOUND",
+ "title":"This module drives no controller of that name",
+ "detail":"This module drives no light called \"http://10.0.0.199\" that you may see. It drives 10.0.0.136, 10.0.0.253.",
+ "params":{"controller":"http://10.0.0.199"},"retryable":false,"status":404,"instance":"/preview-finished"}
+
+BEFORE http://10.0.0.136 {"at":"2026-12-10T21:49:01.951691033Z","ok":true}
+BEFORE http://10.0.0.253 {"at":"2026-12-10T21:48:43.341110485Z","ok":true}
+AFTER  http://10.0.0.136 {"at":"2026-12-10T21:49:01.951691033Z","ok":true}
+AFTER  http://10.0.0.253 {"at":"2026-12-10T21:48:43.341110485Z","ok":true}
+BEFORE c80b42384b37a230ff56a2e06971cf623e25af2f9c21ea9c8a465356872a8979
+AFTER  c80b42384b37a230ff56a2e06971cf623e25af2f9c21ea9c8a465356872a8979
+```
+
+**The way back is `/home/robchartier/wled-rollback/0.10.2-8a59b44/`, and it holds `0.10.1`.** It carries
+`release/wled-release-1c4323e/` (the eleven files including `checksums.txt`, which answers OK ten times),
+`installed/` with the binary and the bundle the host ran, the schema-10 store as `store/config.json` with
+`.owner` and its one snapshot, `resources.json`, `wled-settings-1c4323e.json` and
+`ROLLBACK-0.10.1-1c4323e.md`. Its `SHA256SUMS` lists 24 entries and `sha256sum -c SHA256SUMS` answered OK for
+all 24 with exit `0`; a canonical `tar` of those 24 files hashes to
+`e0330f9b4daa365dfb48f7783298494ac1b6216b86b4c8f3da07bce1ab50fdc6`. The store it archives is `c80b4238…a8979`
+and the binary is `3830d8ea…`, both the digests the running instance held when the archive was taken. The way
+back is two halves — the store put back first, then the release re-staged with `module add -approve -settings`
+and **one** restart.
+
 ## Two facts a reader has to know
 
 - **Installing restarts the core.** `module add` writes the record; a core that is already answering read
