@@ -3440,6 +3440,308 @@ binary it archives is `e4894d32…`, the digest `0.9.2`'s own release directory 
 the running process held when the archive was taken. The way back is still two halves, the store put back
 first and then the release and declaration, followed by one restart.
 
+## 17. `0.10.0`: a dialog's code reaches the light
+
+Everything since `0.9.4` is one change under the same declaration: while the machine is waiting on a person, the
+frame is the ERROR row's colour rather than the colour of the state it happens to be in, and on a panel the
+picture is the dialog's own words instead of the job's. The colour is not a literal in the writer — it goes
+through the same door as every other colour, so the Colours screen's ERROR row recolours every dialog, and a
+dialog outranks a moment, a transition and the ordinary picture. The words are read from the firmware's code:
+`dialogWords` maps the last three digits of a five-digit Buddy code to a sentence written for this module, and a
+code it has no words for shows `PRINTER NEEDS YOU` and `CODE <number>` rather than a guess. The five light slots,
+the five egress entries and the two ports are unchanged and no route is added or removed. **What moves in
+`module.yaml` besides `version:` is the `sends:` sentence of all five egress entries**, which now names *a
+dialog's code and wording* — so **re-add the module after upgrading**. **The store does not step**: `storeVersion`
+is `10` before and after, and no upgrade line appears in the log.
+
+**Both halves of the version moved together, and the tag is annotated.**
+
+```console
+$ grep -n '^version:' module.yaml
+17:version: 0.10.0
+$ grep -n 'release = extension.Version' main.go
+129:	release = extension.Version("0.10.0")
+$ git for-each-ref refs/tags/v0.10.0 --format='%(refname:short) %(objecttype) %(*objectname:short)'
+v0.10.0 tag 9394c3f
+```
+
+**The release is sixteen files in the tree and 1,861 lines added**, of which the two that decide the behaviour are
+`dialog.go` (new, 390 lines) and `drive.go` (the colour, through `dialogColourState`):
+
+```console
+$ git diff --stat 4c03950..9394c3f | tail -1
+ 16 files changed, 1861 insertions(+), 27 deletions(-)
+$ git diff --stat 4c03950..9394c3f -- module.yaml
+ module.yaml | 12 ++++++------
+$ git diff 4c03950..9394c3f -- module.yaml | grep -c '^[+-][^+-]'
+12
+$ grep -c '^  - option: light' module.yaml
+5
+$ sed -n '116p' module.yaml
+    sends: A panel picture of the printer's name, the job's name, the percentage, the time left, finish time and elapsed time, the state as a word and a colour, temperatures, material and layer, and a dialog's code and wording, sent as pixels. Reads HTTP port 80; state writes there, pixels over DDP, UDP 4048.
+```
+
+**The gates were clean on the tagged commit, from `git archive 9394c3f` and not from a working tree.** The tree
+had no uncommitted tracked change when the export was made (`git status --porcelain --untracked-files=no` printed
+nothing), the export was 180 files, and each gate ran in `golang:1.26.11` as uid `1000`:
+
+```console
+$ gofmt -l .                      # printed nothing
+$ go build ./...                  BUILD_OK
+$ go vet ./...                    VET_OK
+$ go test ./... -count=1
+ok  github.com/nothingmn/wled-printer-status            7.079s
+ok  github.com/nothingmn/wled-printer-status/internal/ddp     0.007s
+ok  github.com/nothingmn/wled-printer-status/internal/matrix  0.004s
+ok  github.com/nothingmn/wled-printer-status/internal/printer 0.005s
+ok  github.com/nothingmn/wled-printer-status/internal/render  0.006s
+ok  github.com/nothingmn/wled-printer-status/internal/text    0.004s
+ok  github.com/nothingmn/wled-printer-status/internal/wled    0.250s
+```
+
+**The browser half was built, and it is byte-identical to the bundle `0.9.4` serves** — `svelte-check` found 0
+errors and 0 warnings and `vite` built `dist/ui/index.js` at 305.17 kB. `0.10.0` changed no file under `ui/`
+(`git diff --stat 4c03950..9394c3f -- ui/` is empty), so the two are the same bytes by construction and by
+measurement both:
+
+```console
+$ sha256sum release/ui/index.js release/ui/locales/en.json
+800e3992eae578f978e15bb701a92c35ca88eab154c2785b3890fdcd44455f6a  release/ui/index.js
+19924148a6f00bd6ecf5689ae62eccaf788e09858c93150816bc5d2fdf9c8e96  release/ui/locales/en.json
+$ docker exec prusa_connect sha256sum \
+    /config/config.d/wled-release-508a711/ui/index.js \
+    /config/config.d/wled-release-508a711/ui/locales/en.json
+800e3992eae578f978e15bb701a92c35ca88eab154c2785b3890fdcd44455f6a  .../wled-release-508a711/ui/index.js
+19924148a6f00bd6ecf5689ae62eccaf788e09858c93150816bc5d2fdf9c8e96  .../wled-release-508a711/ui/locales/en.json
+```
+
+**The release directory is the same ten files as `0.9.4`, and the manifest in it is the commit's `module.yaml` by
+hash and not by the directory's name.** The manifest is `c5ececc4…`, byte-identical to `git show 9394c3f:module.yaml`,
+and it says `version: 0.10.0`:
+
+| file | sha256 |
+|---|---|
+| `CHANGELOG.md` | `ec37777b812f61a0be4d2930ed0317d1bf622aca114961421023f675f356d94d` |
+| `LICENSE` | `5922decdb71cc6bd930fe689cb1e2d55fd8b7d9ceb198245ce67d9eec4474c8e` |
+| `module.yaml` | `c5ececc4988dd604006c1990b9bca172d357fdf96dcf4b4ea30d04d55ef8d37e` |
+| `README.md` | `524f13f107d2bea2f1b4fc08a3910fb8f6af0c09de40e9fd43673103dc804064` |
+| `ui/index.js` | `800e3992eae578f978e15bb701a92c35ca88eab154c2785b3890fdcd44455f6a` |
+| `ui/locales/en.json` | `19924148a6f00bd6ecf5689ae62eccaf788e09858c93150816bc5d2fdf9c8e96` |
+| `wled-printer-status_darwin_arm64` | `4eb6449d33ce4a6b4a6c3c91fd7c7908264ecb691b04ac8aa8755511dcad63f5` |
+| `wled-printer-status_linux_amd64` | `edc50bf44649fd76bc8b98d3654b855de090af97a1fd83c613cee419832276ed` |
+| `wled-printer-status_linux_arm64` | `7828f685800b016a78e77a614a1b123032dbe52ef1804cc065b0d8c0e8e21444` |
+| `wled-printer-status_windows_amd64.exe` | `293db306419bed2b3bd95b706bb3579424f8fb4939c7070b3ebd8efe0203b597` |
+
+```console
+$ docker exec -u 10001 prusa_connect sh -c 'cd /config/config.d/wled-release-9394c3f && id -u && sha256sum -c checksums.txt; echo EXIT=$?'
+10001
+CHANGELOG.md: OK
+LICENSE: OK
+module.yaml: OK
+README.md: OK
+ui/index.js: OK
+ui/locales/en.json: OK
+wled-printer-status_darwin_arm64: OK
+wled-printer-status_linux_amd64: OK
+wled-printer-status_linux_arm64: OK
+wled-printer-status_windows_amd64.exe: OK
+EXIT=0
+```
+
+**The linux binary is `edc50bf4…` at 12,165,300 B, against `0.9.4`'s `fe602f0c…` at 12,141,933 B, and it is the
+digest `resources.json` records as the service checksum**: the file the core launches, the file the release holds
+and the declaration's own record of it are one hash.
+
+```console
+$ docker exec prusa_connect sha256sum \
+    /config/config.d/modules/wled-printer-status/bin/wled-printer-status_linux_amd64 \
+    /config/config.d/wled-release-9394c3f/wled-printer-status_linux_amd64
+edc50bf44649fd76bc8b98d3654b855de090af97a1fd83c613cee419832276ed  .../modules/wled-printer-status/bin/wled-printer-status_linux_amd64
+edc50bf44649fd76bc8b98d3654b855de090af97a1fd83c613cee419832276ed  .../wled-release-9394c3f/wled-printer-status_linux_amd64
+```
+
+**Staged through the container, installed with `-settings`, one restart.** The settings document is
+`/config/config.d/wled-settings-9394c3f.json`, 157 B, `67708f23…` — the same document as `0.9.4`'s to the byte,
+because the five options did not change and this is not a new approval:
+
+```console
+$ docker exec prusa_connect sha256sum /config/config.d/wled-settings-508a711.json /config/config.d/wled-settings-9394c3f.json
+67708f2378b298a69573b1159644b63a7814b4e00acdef69dadbe5c5add25a61  /config/config.d/wled-settings-508a711.json
+67708f2378b298a69573b1159644b63a7814b4e00acdef69dadbe5c5add25a61  /config/config.d/wled-settings-9394c3f.json
+```
+
+```console
+$ docker exec prusa_connect /prusa_connect module add \
+    github.com/nothingmn/wled-printer-status@0.10.0 \
+    -from /config/config.d/wled-release-9394c3f \
+    -approve -settings /config/config.d/wled-settings-9394c3f.json
+installed com.github.aux.nothingmn.wled-printer-status/wled-printer-status as sink:wled-printer-status
+  files       config/config.d/modules/wled-printer-status
+  namespace   com.github.aux.nothingmn.wled-printer-status
+  checksums   10 files verified against checksums.txt
+  setting     light1_address (url, no default). The address of a WLED controller on plain http, port 80 — …
+  …  (the five settings, and the five egress entries, each now ending:)
+  connects to the host in the setting light1_address port 80,4048 from the process: … Sends: A panel picture of
+  the printer's name, the job's name, the percentage, the time left, finish time and elapsed time, the state as a
+  word and a colour, temperatures, material and layer, and a dialog's code and wording, sent as pixels. Reads HTTP
+  port 80; state writes there, pixels over DDP, UDP 4048.
+  granted     org:local#viewer@sink:wled-printer-status for observe. The viewer role also carries view_resource, read_storage
+  may check   whether a person may configure_resource (checks)
+  may check   whether a person may operate_resource (checks)
+  memory      32 MiB, set by the author (memory_mib)
+  enabled     yes
+```
+
+The install command exited `0`. The declaration it wrote reads back as `"version": "0.10.0"`,
+`"constraint": "0.10.0"`, `"source": "/config/config.d/wled-release-9394c3f"`, `memory_mib: 32`, `enabled: true`.
+**Exactly one `docker restart prusa_connect`** followed, and the module was serving `0.10.0` two seconds later:
+
+```console
+$ docker inspect -f 'StartedAt={{.State.StartedAt}} RestartCount={{.RestartCount}}' prusa_connect
+StartedAt=2026-12-10T20:28:30.259076067Z RestartCount=0
+$ docker logs prusa_connect | grep 'is serving on stdio'
+time=2026-12-10T20:28:32.224Z level=INFO msg="wled-printer-status 0.10.0 is serving on stdio as pid 58"
+```
+
+### The proofs, each with its answer
+
+The printer `Hermes MK4` was in `ATTENTION` with a real dialog open the whole time: `/dialog/code` `13805`,
+buttons `Change`, `Ok`, `Abort`, the machine holding `FLEX` while the job's G-code says PETG.
+
+| read | answer |
+|---|---|
+| `GET …/status` | `200`, `build` `{"version":"0.10.0","contract":1,"store_schema":10,…}`, **two** bindings, `last_send.ok: true` on both, `Hermes MK4` `connected: true`, `state: ATTENTION` |
+| `GET …/frames` | `200`, `count: 2`: the panel **256**×**64**, 244 B; the strip **10**×**1**, 87 B, and the strip's picture is **segment 2** |
+| `GET …/lights` | `200`, `slot_count: 5`, slots 1 and 2 filled (`http://10.0.0.136` `morpheus` `14.7.0-mdev` 16,384 pixels `panel` 256×64; `http://10.0.0.253` `CyberDesk` `16.0.1` 48 pixels `strip`), slots 3, 4 and 5 `filled: false` |
+| `GET …/bindings` | `200`, `count: 2`, both rows `Hermes MK4`, one at `http://10.0.0.136` whole with `brightness 128`, one at `http://10.0.0.253` `segment 2` |
+| `GET …/pause` | `200`, **2** bindings — `http://10.0.0.136` whole, effect `off`; `http://10.0.0.253` `segment 2`, borrowed, effect `hands-back`; `paused: false`, `pauses: []` |
+| `GET …/printers` | `200`, `count: 1`, `Hermes MK4`, `bound_count: 2` |
+| `GET /api/v1/readiness` | `200`, `ready: true`, `serving 7 declared 7`, `blocked: []` |
+| the store | `version 10`, 2,259 B, `c80b4238…a8979` — unchanged from before the install |
+| the module's errors | `docker logs prusa_connect \| grep wled-printer-status \| grep -c level=ERROR` → `0` |
+
+### The before and the after, on the same dialog
+
+**`0.9.4` painted `ATTENTION` amber and said nothing.** Both bindings' frames were `rgb(210,165,0)` with
+`reason: progress-unknown`, read at `20:25:48Z` with the dialog already up:
+
+```console
+$ curl -s …/status | jq -c '.bindings[] | {controller, colour: .frame.colour, reason: .frame.reason}'
+{"controller":"http://10.0.0.136","colour":{"r":210,"g":165,"b":0},"reason":"progress-unknown"}
+{"controller":"http://10.0.0.253","colour":{"r":210,"g":165,"b":0},"reason":"progress-unknown"}
+```
+
+**`0.10.0` paints the ERROR row's `rgb(200,0,0)` and the frame's reason is the dialog itself.** Read at
+`20:28:51Z`, same printer, same dialog:
+
+```console
+$ curl -s …/status | jq -c '.bindings[] | {controller, colour: .frame.colour, reason: .frame.reason, lit: .frame.lit, percent: .frame.percent}'
+{"controller":"http://10.0.0.136","colour":{"r":200,"g":0,"b":0},"reason":"dialog","lit":0,"percent":-1}
+{"controller":"http://10.0.0.253","colour":{"r":200,"g":0,"b":0},"reason":"dialog","lit":0,"percent":-1}
+```
+
+**The strip followed, at the controller and not only in the module's own record.** Segment 2 — the bound one of
+six — carried `[210,165,0]` before the install and `[200,0,0]` after it, with the other five segments untouched:
+
+```console
+$ curl -s http://10.0.0.253/json/state | jq -c '.seg[2]'
+# before, 20:25:48Z
+{"id":2,"start":14,"stop":24,"col":[[210,165,0],[0,0,0],[0,0,0]],"len":10,"on":true}
+# after, 20:28:52Z
+{"id":2,"start":14,"stop":24,"col":[[200,0,0],[0,0,0],[0,0,0]],"len":10,"on":true}
+```
+
+The strip's own picture on the frames route is ten pixels of `(200,0,0)`, which is the same fact from the other
+side: the picture this module would draw and the colour the controller holds are one colour.
+
+**The panel shows the colour in the module's frame and nothing on its pixels, and that is what this release did
+not deliver.** The panel binding's frame says `rgb(200,0,0)` with `reason: dialog`, but the 256×64 picture the
+module composes for that binding is **16,384 pixels of black**: two reads a second apart returned the identical
+PNG, and its histogram is one row.
+
+```console
+$ curl -s …/frames | jq -r '.frames[0].image.base64' | base64 -d > /tmp/panel.png
+$ identify /tmp/panel.png && convert /tmp/panel.png -format %c histogram:info:-
+PNG 256x64 256x64+0+0 8-bit sRGB 244B
+         16384: (0,0,0) #000000 black
+# the strip's picture, decoded the same way and for comparison:
+$ convert /tmp/strip.png -format %c histogram:info:-
+            10: (200,0,0) #C80000 srgb(200,0,0)
+```
+
+The controller agrees that nothing of the module's is on it — `GET http://10.0.0.136/json/state` answers
+`on: true`, `bri: 128`, and its own segment `0` at `col: [[0,0,0],[0,0,0],[0,0,0]]` — and the module's own log
+says so in the same breath as the push:
+
+```console
+time=2026-12-10T20:28:33.363Z msg="wled-printer-status: the \"composed\" picture's pixels were pushed to
+  http://10.0.0.136 and the controller reports live=false: the panel is drawing its own segments and not the picture"
+```
+
+**That line is not new to this release** — the same complaint is in the log at `19:23:31Z`, before the install,
+against `0.9.4` — so the panel was not being driven into live mode before this deploy either. What is new, and
+what this record does not claim, is the wording: the test suite says a dialog with a code it has no words for
+draws `PRINTER NEEDS YOU` and `CODE 13805` on a panel (`TestAnUnknownCodeIsTheNumberAndNoGuess`,
+`TestAMappedCodeIsTheErrorColourAndItsSentence`), and the live picture carries neither those words nor any other
+pixel. **The panel's wording was not observed at the panel, and the empty picture is the reason.** Neither
+`/status` nor `/frames` carries the code or the sentence as a field either: the JSON says
+`"reason": "dialog"` and `"name": ""`, so the words exist only in pixels, and on this panel the pixels are black.
+
+**The store came back byte-identical, and its absence of a migration is the record.** `grep -c "was upgraded"`
+over the container's log answers `0`, the store is 2,259 B on both sides, and the start line says the set it runs
+is the store's own:
+
+```console
+$ docker exec prusa_connect sha256sum /config/config.d/module-data/wled-printer-status/config.json
+c80b42384b37a230ff56a2e06971cf623e25af2f9c21ea9c8a465356872a8979  .../module-data/wled-printer-status/config.json
+$ docker exec prusa_connect head -c 20 /config/config.d/module-data/wled-printer-status/config.json
+{
+  "version": 10,
+```
+
+**Memory is inside the declaration with room.** The manifest declares 32 MiB, and this is the first release that
+can animate text — a marquee moves one glyph cell a second, so it allocates per frame and not once per job. The
+module's process, measured after the restart with the dialog open and the frame being redrawn:
+
+```console
+$ grep -E 'VmRSS|VmHWM' /proc/58/status
+VmSize:  1268060 kB
+VmHWM:     14828 kB
+VmRSS:     14088 kB
+```
+
+14,088 kB is **13.8 MiB against the 32 MiB cap**, and the high-water mark the process ever reached is 14,828 kB,
+**14.5 MiB**. `VmSize` is 1,238 MiB and is not consumed memory: it is the reserve the Go runtime maps and never
+touches, which is why RSS and the high-water mark are the numbers that answer the cap.
+
+**One preview was refused before anything was dialled**, naming a controller this instance does not drive, and
+both lights' `last_send` stamps and the store's hash were taken either side of it:
+
+```console
+$ curl -s -w 'HTTP=%{http_code}' -X POST '…/preview-finished?light=http%3A%2F%2F10.0.0.199'
+HTTP=404
+{"code":"com.github.aux.nothingmn.wled-printer-status/CONTROLLER_NOT_FOUND",
+ "title":"This module drives no controller of that name",
+ "detail":"This module drives no light called \"http://10.0.0.199\" that you may see. It drives 10.0.0.136, 10.0.0.253.",
+ "params":{"controller":"http://10.0.0.199"},"retryable":false,"status":404,"instance":"/preview-finished"}
+
+BEFORE http://10.0.0.136 {"at":"2026-12-10T20:29:28.243237919Z","ok":true}
+BEFORE http://10.0.0.253 {"at":"2026-12-10T20:28:33.356521157Z","ok":true}
+AFTER  http://10.0.0.136 {"at":"2026-12-10T20:29:28.243237919Z","ok":true}
+AFTER  http://10.0.0.253 {"at":"2026-12-10T20:28:33.356521157Z","ok":true}
+BEFORE c80b42384b37a230ff56a2e06971cf623e25af2f9c21ea9c8a465356872a8979
+AFTER  c80b42384b37a230ff56a2e06971cf623e25af2f9c21ea9c8a465356872a8979
+```
+
+**The way back is `/home/robchartier/wled-rollback/0.10.0-9394c3f/`, and it holds `0.9.4`.** It carries
+`release/wled-release-508a711/` (the ten files, `sha256sum -c` OK ten times), the `installed/` binary and bundle
+the host ran, the schema-10 store as `store/config.json`, `resources.json`, `wled-settings-508a711.json` and
+`ROLLBACK-0.9.4-508a711.md`. Its `SHA256SUMS` lists 24 entries and `sha256sum -c SHA256SUMS` answered OK for all
+24 with exit `0`. The store it archives is `c80b4238…a8979` and the binary is `fe602f0c…`, both the digests the
+running instance held when the archive was taken, so the document proves the way back by hash rather than by
+name. The way back is two halves — the store put back first, then the release re-staged with
+`module add -approve -settings` and **one** restart.
+
 ## Two facts a reader has to know
 
 - **Installing restarts the core.** `module add` writes the record; a core that is already answering read
