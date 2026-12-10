@@ -10,6 +10,23 @@ refusal. Name the route and the setting key, never a function or a file.
 A change that has landed but has not been released sits under `Unreleased` at
 the top, and `version:` in `module.yaml` is the newest released heading below it.
 
+## 0.11.0 — 2026-12-10
+
+**The panel says what the printer is waiting for while it waits.** No option is added, no route, no port
+and no egress entry: `module.yaml`'s `sends`, options, ports and egress entries are byte for byte what
+0.10.3 shipped, and the store schema is unchanged. What changes in the manifest is its `version:` — so
+**re-add the module after upgrading**, as after every release whose manifest moves.
+
+- **A filament change now has words on the panel.** While the printer has taken a job and has not begun
+  printing it — `BUSY`, or the frame's own `starting` reason at 0 % — the panel says what it is waiting on
+  in place of the print's name. If the material loaded in head 0 and the material in the file's name
+  disagree it says `FLEX LOADED` and `FILE SAYS PETG`; otherwise, while the nozzle is below its target, it
+  says `HEATING TO 240` and `FOR FLEX`; otherwise the picture is exactly the one it has always drawn.
+  Two lines at most, 42 characters a line, shortened rather than clipped. The file's material is read from
+  the slicer's own file name — the part immediately after the layer height, and only when it is a material
+  this build knows, with a `-CF` suffix kept as part of the name and ignored when the two sides are
+  compared — and a name it cannot read claims nothing at all. A dialog still outranks all of it.
+
 ## 0.10.3 — 2026-12-10
 
 **A dialog no longer comes back after it clears.** No option is added, no route, no port and no egress

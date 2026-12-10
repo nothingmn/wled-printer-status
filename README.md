@@ -295,6 +295,11 @@ characters. So it is upper-cased, every character this module's font does not ho
 stream; not abbreviated, because a wrong abbreviation is worse than a short name. The head of a slicer's
 file name is the part that identifies the job.
 
+**While the printer is waiting, the panel says what for:** with a job taken and the machine not yet
+printing, it says `FLEX LOADED` and `FILE SAYS PETG` when the spool in the head and the material in the
+file's name disagree, `HEATING TO 240` and `FOR FLEX` while the nozzle climbs to its target, and the
+ordinary picture otherwise.
+
 **What it costs.** A picture with text cannot go over the JSON API on this firmware, so a printing panel's
 frame goes out as pixels over DDP: 16,384 pixels, 35 datagrams, about 50 kB — and that frame is pushed
 again **once a second** for as long as the print runs, because the controller leaves live mode after its

@@ -1097,6 +1097,30 @@ func (p panelPicture) draw(geometry panel) ([]wled.RGB, error) {
 		return nil, err
 	}
 
+	// What the printer is waiting on, when it has taken a job and has not begun it: the material in
+	// the head against the material the file names, or the temperature the nozzle is climbing to.
+	// It is drawn where the picture's own row would have been, as two centred lines, and it replaces
+	// the digits and the name — `0%` is a number about nothing and a file name is not what a person
+	// standing at a machine in a filament change needs to read. The three cases are
+	// render.Frame.Waiting's; a dialog never reaches here, because it is drawn above this and takes
+	// the whole panel.
+	if lines, ok := p.waitingStatement(bands); ok {
+		top := bands.textTop + (bands.primaryRows-stackHeight(len(lines)))/2
+
+		for offset, line := range lines {
+			lit, err := stampCentred(width, line, panelLineScale, top+offset*(panelLineRows+panelLineGap))
+			if err != nil {
+				return nil, fmt.Errorf("the %q the printer is waiting on was not drawn: %w", line, err)
+			}
+
+			for _, index := range lit {
+				picture[index] = p.frame.Colour
+			}
+		}
+
+		return picture, nil
+	}
+
 	word, scale, ok := p.word(geometry, bands)
 	if !ok {
 		return picture, nil
@@ -1112,6 +1136,35 @@ func (p panelPicture) draw(geometry panel) ([]wled.RGB, error) {
 	}
 
 	return picture, nil
+}
+
+// waitingStatement is the lines a panel says while the printer has taken a job and has not begun it,
+// and false when it should draw the picture it always has.
+//
+// A layout that draws no name is not given them. The statement stands where the print's name stands,
+// and somebody who switched the name off asked for a picture of a bar and a percentage: a panel that
+// started spelling sentences at him would be a different screen, not a better one.
+//
+// A band too short for both lines says the first of them, whole, rather than a clipped second. The
+// first line is the fact and the second is the comparison, and a comparison with its other half cut
+// off is the kind of sign that reads as a different message. Every line in either statement is at
+// most 42 characters — the panel's width at this scale — which is a budget the renderer holds and a
+// test pins.
+func (p panelPicture) waitingStatement(bands panelBands) ([]string, bool) {
+	if !p.layout.name {
+		return nil, false
+	}
+
+	lines, ok := p.frame.Waiting()
+	if !ok {
+		return nil, false
+	}
+
+	if stackHeight(len(lines)) > bands.primaryRows {
+		lines = lines[:1]
+	}
+
+	return lines, true
 }
 
 // dialog paints a dialog the machine is waiting on a person for: the heading and body it sent, or
