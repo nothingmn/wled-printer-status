@@ -942,6 +942,16 @@ sees exactly what it saw before this feature existed.
 
 ## What it deliberately will not do
 
+- **Prusa's error-code wording.** A dialog on the machine's own screen now colours the light the error red
+  for as long as it is open, and on a panel it says what the fault is in two lines. The words are this
+  module's own, written for it: the published table of Prusa error codes is GPL-3.0 and this module is MIT,
+  so no sentence from it is copied here or paraphrased close enough to be recognised as a copy — the numbers
+  are facts, the wording is ours. A code this build has no words for shows the number and nothing else about
+  the fault, which is the honest answer rather than a guess.
+  The red is the **ERROR row of the state table**, so recolouring ERROR on the Colours screen recolours every
+  dialog — and **every** dialog takes it, a filament change as much as a crash. That is deliberate: a picture
+  on a light cannot tell a question from a fault, and this module would rather colour a harmless prompt red
+  than leave a real fault in the amber that means "waiting".
 - **Fleets.** A list of bindings is not a fleet: each line names one machine and one segment, there is no
   discovery, and nothing is chosen for you.
 - **Two printers on one segment, or one printer on two.** A segment is shown by one binding and a printer

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/prusa3d/prusa-connect/sdk/deviceapi"
 )
 
 // appliedAt is the moment every test applies its batches at, so an age is
@@ -592,5 +594,164 @@ func TestTheAxisPositionIsAReadingAndThereIsNoLayerCount(t *testing.T) {
 		if strings.Contains(path, "layer") {
 			t.Fatalf("the state tree carries %q, and this test exists because it carries no layer count", path)
 		}
+	}
+}
+
+// TestTheDialogTravelsFromTheDeviceToTheSnapshot is the carriage the light depends
+// on: the machine's dialog reaches the record from the device payload, reaches the
+// snapshot as its own copy, and is absent — not empty — when the machine is waiting
+// on nothing.
+//
+// The buttons are deliberately left behind: a light cannot press one, so a label
+// nothing can act on is not a fact this package needs to keep.
+func TestTheDialogTravelsFromTheDeviceToTheSnapshot(t *testing.T) {
+	device := deviceapi.Device{
+		ID:        "d1",
+		Name:      "Hermes MK4",
+		Connected: true,
+		Dialog: &deviceapi.Dialog{
+			ID:      json.RawMessage("17"),
+			Code:    "13109",
+			Title:   "Steel sheet",
+			Text:    "Fit the sheet",
+			Buttons: []string{"OK"},
+		},
+	}
+
+	record := RecordFromDevice(device)
+	if record.Dialog == nil {
+		t.Fatal("a device waiting on a person came through with no dialog")
+	}
+
+	if record.Dialog.Code != "13109" || record.Dialog.Title != "Steel sheet" || record.Dialog.Text != "Fit the sheet" {
+		t.Fatalf("the record's dialog is %+v, want the machine's own code and words", *record.Dialog)
+	}
+
+	state, err := Apply(State{}, record, nil, appliedAt)
+	if err != nil {
+		t.Fatalf("folding the record: %v", err)
+	}
+
+	snapshot := state.Snapshot(appliedAt)
+	if snapshot.Dialog == nil || snapshot.Dialog.Code != "13109" {
+		t.Fatalf("the snapshot's dialog is %+v, want the code the device sent", snapshot.Dialog)
+	}
+
+	// A snapshot is its own copy: a caller that changes it cannot change the state.
+	snapshot.Dialog.Code = "99999"
+
+	if again := state.Snapshot(appliedAt); again.Dialog == nil || again.Dialog.Code != "13109" {
+		t.Fatalf("changing a snapshot's dialog changed the state's: %+v", again.Dialog)
+	}
+
+	// And a machine waiting on nothing carries nil, which is not the same as a
+	// dialog with every field empty.
+	quiet := RecordFromDevice(deviceapi.Device{ID: "d1", Connected: true})
+	if quiet.Dialog != nil {
+		t.Fatalf("a machine with no dialog carries %+v", quiet.Dialog)
+	}
+
+	if got := (State{}).Snapshot(appliedAt); got.Dialog != nil {
+		t.Fatalf("an empty state carries a dialog: %+v", got.Dialog)
+	}
+}
+
+// TestADialogTheTypedFieldDidNotCarryIsReadFromTheStateTree is the fallback that keeps a dialog from
+// disappearing: the host's device listing answers `dialog: null` on occasion while the state map
+// beside it still holds /dialog/code under a machine that is visibly waiting on a person, and a null
+// typed field is not "no dialog".
+//
+// The typed field wins where the two both carry something — it is the host's reading of the machine's
+// own words — and the tree fills in what the type left empty.
+func TestADialogTheTypedFieldDidNotCarryIsReadFromTheStateTree(t *testing.T) {
+	dialogState := func(code, title, text string) map[string]json.RawMessage {
+		state := make(map[string]json.RawMessage, 3)
+
+		for path, value := range map[string]string{
+			PathDialogCode:  code,
+			PathDialogTitle: title,
+			PathDialogText:  text,
+		} {
+			if value != "" {
+				state[path] = json.RawMessage(value)
+			}
+		}
+
+		return state
+	}
+
+	tests := []struct {
+		name   string
+		device deviceapi.Device
+		want   *Dialog
+	}{
+		{
+			name:   "typed",
+			device: deviceapi.Device{Dialog: &deviceapi.Dialog{Code: "13109"}},
+			want:   &Dialog{Code: "13109"},
+		},
+		{
+			name:   "the tree alone, a code as a string",
+			device: deviceapi.Device{State: dialogState(`"13805"`, "", "")},
+			want:   &Dialog{Code: "13805"},
+		},
+		{
+			name:   "the tree alone, a code as a bare number",
+			device: deviceapi.Device{State: dialogState(`13805`, "", "")},
+			want:   &Dialog{Code: "13805"},
+		},
+		{
+			name:   "the tree alone, with the machine's words",
+			device: deviceapi.Device{State: dialogState(`"13204"`, `"CRASH DETECTED"`, `"Retry?"`)},
+			want:   &Dialog{Code: "13204", Title: "CRASH DETECTED", Text: "Retry?"},
+		},
+		{
+			name:   "a typed null and a dialog in the tree",
+			device: deviceapi.Device{State: dialogState(`"13109"`, "", "")},
+			want:   &Dialog{Code: "13109"},
+		},
+		{
+			name: "an empty typed dialog and a code in the tree",
+			device: deviceapi.Device{
+				Dialog: &deviceapi.Dialog{},
+				State:  dialogState(`"13805"`, "", ""),
+			},
+			want: &Dialog{Code: "13805"},
+		},
+		{
+			name: "the typed words win over the tree's",
+			device: deviceapi.Device{
+				Dialog: &deviceapi.Dialog{Code: "13109", Title: "Typed heading"},
+				State:  dialogState(`"13204"`, `"Tree heading"`, `"Tree body"`),
+			},
+			want: &Dialog{Code: "13109", Title: "Typed heading", Text: "Tree body"},
+		},
+		{
+			name:   "the tree's dialog has been answered",
+			device: deviceapi.Device{State: dialogState(`null`, `null`, `null`)},
+			want:   nil,
+		},
+		{
+			name:   "neither place carries one",
+			device: deviceapi.Device{State: dialogState("", "", "")},
+			want:   nil,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := RecordFromDevice(test.device).Dialog
+
+			switch {
+			case test.want == nil && got != nil:
+				t.Fatalf("the record carries %+v, want no dialog", *got)
+			case test.want == nil:
+				return
+			case got == nil:
+				t.Fatalf("the record carries no dialog, want %+v", *test.want)
+			case *got != *test.want:
+				t.Fatalf("the record carries %+v, want %+v", *got, *test.want)
+			}
+		})
 	}
 }

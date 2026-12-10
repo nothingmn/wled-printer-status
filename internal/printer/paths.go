@@ -63,6 +63,20 @@ const (
 	// to says this and not "L42": a layer number would have to be derived from a
 	// layer height nothing here knows.
 	PathAxisZ = "/axis/z"
+
+	// PathDialogCode, PathDialogTitle and PathDialogText are the reserved dialog
+	// subtree of the state tree: what the machine's own screen is showing while it
+	// waits for somebody. They are the fallback source for the dialog — see
+	// dialogFromDevice — and they are spelled here because the sdk names that
+	// subtree in its device-issue vocabulary rather than in a constant.
+	//
+	// /dialog/id, which is what raises the host's own "waiting for an operator"
+	// issue, is deliberately not read: this package decides that a dialog is up
+	// from the three paths it can say something about, and an id alone is a number
+	// no picture here can use.
+	PathDialogCode  = "/dialog/code"
+	PathDialogTitle = "/dialog/title"
+	PathDialogText  = "/dialog/text"
 )
 
 // The state machine values PathState and PathJobState carry. They are named

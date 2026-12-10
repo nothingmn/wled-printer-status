@@ -674,9 +674,10 @@ func TestARequestWithNoCallerIsRefusedEveryWrite(t *testing.T) {
 
 // TestTheManifestSaysWhatAPanelPictureCarries is the egress sentence held to what the module really
 // draws. A panel picture carries far more than a colour and a short word: it carries the printer's
-// name and the job's, the percentage, the time left, the finish time, the temperatures, the material
-// and the layer — as pixels. The five entries are one sentence written five times, because one
-// controller and the next are the same connection to the same kind of device.
+// name and the job's, the percentage, the times, the temperatures, the material and the layer, and —
+// since 0.10.0 — a dialog's code and the wording shown for it, as pixels. The five entries are one
+// sentence written five times, because one controller and the next are the same connection to the
+// same kind of device.
 func TestTheManifestSaysWhatAPanelPictureCarries(t *testing.T) {
 	var sends []string
 
@@ -698,10 +699,17 @@ func TestTheManifestSaysWhatAPanelPictureCarries(t *testing.T) {
 	}
 
 	// Everything a person's panel shows, named as what crosses.
+	//
+	// The phrasing moved in 0.10.0 and for one reason: the host refuses a `sends` over 300 characters,
+	// and a dialog's code and the wording shown for it now cross too. That sentence was two characters
+	// under the ceiling before the dialog existed, so adding it meant saying the same things in fewer
+	// words — "the time left, finish time and elapsed time" is the three times the old wording listed,
+	// and the check below is the thing that keeps every one of them named.
 	for _, want := range []string{
 		"printer's name", "job's name", "percentage", "time left", "finish time",
-		"elapsed print time", "state as a word and a colour",
+		"elapsed time", "state as a word and a colour",
 		"temperatures", "material", "layer",
+		"dialog's code", "wording",
 	} {
 		if !strings.Contains(sends[0], want) {
 			t.Fatalf("the egress sends does not name %q, and a panel picture carries it: %q", want, sends[0])

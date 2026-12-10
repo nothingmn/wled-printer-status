@@ -80,6 +80,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1051,16 +1052,26 @@ func (p panelPicture) draw(geometry panel) ([]wled.RGB, error) {
 		return nil, fmt.Errorf("a composed frame needs a panel, and %dx%d is not one", geometry.width, geometry.height)
 	}
 
-	bands, err := p.layout.bandsOn(geometry)
-	if err != nil {
-		return nil, err
-	}
-
 	width, height := geometry.width, geometry.height
 	picture := make([]wled.RGB, width*height)
 
 	for index := range picture {
 		picture[index] = finishedWordBackground
+	}
+
+	// A dialog is not a picture of a job: it is the machine asking for a person, and it takes
+	// the whole panel — no bar, no digits, no optional lines — so that the one thing on the wall
+	// is the thing that is wrong. It is drawn before the bands are worked out, because it draws
+	// none of them: a bar of progress beside a stopped machine is a picture of a print that is
+	// not running, and a layout that cannot lay out a bar has no say in whether the dialog is
+	// shown.
+	if p.frame.Dialog.Open {
+		return p.dialog(picture, geometry)
+	}
+
+	bands, err := p.layout.bandsOn(geometry)
+	if err != nil {
+		return nil, err
 	}
 
 	if bands.barRows > 0 {
@@ -1101,6 +1112,88 @@ func (p panelPicture) draw(geometry panel) ([]wled.RGB, error) {
 	}
 
 	return picture, nil
+}
+
+// dialog paints a dialog the machine is waiting on a person for: the heading and body it sent, or
+// this module's sentence for its code, or the number alone — in the frame's colour, on the panel's
+// own background, and with no bar, digits or optional line anywhere near it.
+//
+// The words themselves come from dialog.go, which is the one place a code is given a meaning; this
+// function decides only where they sit. Two lines are centred as a block in the panel's height and
+// each is centred across its width by stampCentred, which is the same fit arithmetic the optional
+// lines use and refuses a line it cannot draw rather than clipping one. A text too long for two
+// lines is scrolled instead — one line, one glyph cell a second — because a third line would mean
+// either a clipped sentence or a panel of text too small to read from a step away.
+//
+// The dialog's buttons are not drawn, and that is not an omission: a panel is a light, it has no
+// input, and a button shape on a wall that cannot be pressed is a worse lie than no button at all.
+func (p panelPicture) dialog(picture []wled.RGB, geometry panel) ([]wled.RGB, error) {
+	lines, scrolling := dialogWords(p.frame.Dialog, geometry.width)
+
+	if scrolling != "" {
+		lit, err := dialogScroll(geometry, scrolling, p.at)
+		if err != nil {
+			return nil, fmt.Errorf("the dialog's text was not drawn: %w", err)
+		}
+
+		for _, index := range lit {
+			picture[index] = p.frame.Colour
+		}
+
+		return picture, nil
+	}
+
+	if len(lines) == 0 {
+		return picture, nil
+	}
+
+	top := (geometry.height - stackHeight(len(lines))) / 2
+
+	for offset, line := range lines {
+		lit, err := stampCentred(geometry.width, line, panelLineScale, top+offset*(panelLineRows+panelLineGap))
+		if err != nil {
+			return nil, fmt.Errorf("the dialog's %q was not drawn: %w", line, err)
+		}
+
+		for _, index := range lit {
+			picture[index] = p.frame.Colour
+		}
+	}
+
+	return picture, nil
+}
+
+// dialogScroll is one step of a dialog's text that is too long to wrap: the glyphs whose five
+// columns are wholly inside the panel at this moment, on one centred row.
+//
+// A glyph half off the edge is skipped rather than cut, for the reason the whole file refuses to
+// clip: half an M is not an M, and the eye reads a cut letter as the wrong one. The step is
+// dialogScrollLeft's, which is a function of the moment and of nothing else — so the writer's own
+// once-a-second repeat is what advances the marquee, and no state is kept anywhere.
+func dialogScroll(geometry panel, word string, at time.Time) ([]int, error) {
+	left := dialogScrollLeft(word, at)
+	top := (geometry.height - panelLineRows) / 2
+
+	lit := make([]int, 0, geometry.width*panelLineRows)
+
+	column := left
+
+	for _, character := range word {
+		if column >= 0 && column+text.GlyphColumns*panelLineScale <= geometry.width && character != ' ' {
+			stamped, err := stamp(geometry.width, string(character), panelLineScale, column, top)
+			if err != nil {
+				return nil, err
+			}
+
+			lit = append(lit, stamped...)
+		}
+
+		column += dialogColumns
+	}
+
+	slices.Sort(lit)
+
+	return lit, nil
 }
 
 // drawLines paints the optional lines along the bottom of the text band, in their fixed order.
@@ -1756,18 +1849,21 @@ func glyphsThatFit(width, scale int) int {
 	return fit
 }
 
-// aboutAJob reports whether a frame is a live job's picture: the four reasons render gives a frame
-// that has a job on the bed.
+// aboutAJob reports whether a frame is one the layout composes a picture for: a live job's
+// picture, or a dialog the machine is waiting on a person for.
 //
 // Everything else — idle, ready, finished, stopped, an error, an unknown word, a printer that has
 // gone quiet — is the panel's resting colour, and the layout does not touch it. That is deliberate
 // on two counts: the resting picture is the one the operator approved and the one he reads from
 // across a room, and the composed picture is the only one that has to be held live over DDP, so
 // keeping it to the jobs in progress keeps the controller on its own segments for the rest of the
-// day.
+// day. A dialog is the exception, and it earns it: it is not a resting colour but a machine that
+// has stopped to ask something, it lasts as long as somebody leaves it unanswered, and the one
+// thing a person walking past needs is what it says — which a panel can only show as pixels.
 func aboutAJob(frame render.Frame) bool {
 	switch frame.Reason {
-	case render.ReasonProgress, render.ReasonStarting, render.ReasonPausedFrozen, render.ReasonProgressUnknown:
+	case render.ReasonProgress, render.ReasonStarting, render.ReasonPausedFrozen, render.ReasonProgressUnknown,
+		render.ReasonDialog:
 		return true
 	}
 

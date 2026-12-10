@@ -87,6 +87,25 @@ type Issue struct {
 	Detail string
 }
 
+// Dialog is what a printer's screen is waiting on a person for, as the host's
+// record carries it: the firmware's own number for the problem, and the heading
+// and body the machine sent with it when it sent any.
+//
+// The number is the fact that travels: a Buddy machine's dialog carries a code
+// and, on an MK4, no words at all. Title and Text are empty then, and this build
+// does not fill them in from anywhere — what the payload did not carry is not
+// here. A code with no machine words is what dialogWording in package main knows
+// how to say in this module's own sentences.
+type Dialog struct {
+	// Code is the firmware's code for the dialog, as text, such as 13805, and
+	// empty when the machine sent none.
+	Code string
+	// Title and Text are the heading and the body the machine's own screen shows,
+	// in its own words.
+	Title string
+	Text  string
+}
+
 // Record is the typed device record this package folds in: the part of one
 // deviceapi.Device it tracks, with no sdk type in it, so the reducer can be
 // tested without one. RecordFromDevice builds it from what the host answered.
@@ -114,6 +133,13 @@ type Record struct {
 	// Issues is what the host found wrong with it, worst first, and empty when
 	// nothing is.
 	Issues []Issue
+
+	// Dialog is what the machine's screen is waiting on a person for, and nil
+	// when it waits for nothing. It is carried as its own field and not only as
+	// an issue because the number in it is what a display can say something
+	// specific about: the attention issue says a dialog is up, and this says
+	// which one.
+	Dialog *Dialog
 }
 
 // State is everything this package holds about one printer: the accumulated
@@ -289,6 +315,17 @@ type Snapshot struct {
 	// Issues is what the host found wrong with the printer, worst first.
 	Issues []Issue
 
+	// Dialog is what the machine's screen is waiting on a person for, and nil
+	// when it waits for nothing. It is a copy: changing it does not reach the
+	// state that produced it.
+	//
+	// It is not a reading with an age, and that is on purpose. The host re-reads
+	// the record every fifteen seconds and a dialog that simply stays up does not
+	// change a value in the state tree, so this can outlive Stale: a machine
+	// showing a dialog and reporting nothing else is still waiting for a person,
+	// which is the one thing about it that is not a memory.
+	Dialog *Dialog
+
 	// Tree is every path the printer has reported, as it reported it, keyed by
 	// path. It is a copy: a caller may keep it or change it.
 	//
@@ -321,6 +358,7 @@ func (s State) Snapshot(at time.Time) Snapshot {
 		LastChange: s.lastChange.UTC(),
 		ObservedAt: at,
 		Issues:     copyIssues(s.record.Issues),
+		Dialog:     copyDialog(s.record.Dialog),
 		Tree:       copyTree(s.tree),
 	}
 
@@ -511,6 +549,7 @@ func copyRecord(record Record) Record {
 		Retired:   record.Retired,
 		State:     make(map[string]json.RawMessage, len(record.State)),
 		Issues:    copyIssues(record.Issues),
+		Dialog:    copyDialog(record.Dialog),
 	}
 
 	for path, value := range record.State {
@@ -544,4 +583,17 @@ func copyIssues(issues []Issue) []Issue {
 	}
 
 	return append([]Issue(nil), issues...)
+}
+
+// copyDialog copies the one dialog a record carries, and nil for no dialog: a
+// snapshot must not share the record's own memory, or a caller reusing its
+// Record could change a snapshot it already holds.
+func copyDialog(dialog *Dialog) *Dialog {
+	if dialog == nil {
+		return nil
+	}
+
+	held := *dialog
+
+	return &held
 }

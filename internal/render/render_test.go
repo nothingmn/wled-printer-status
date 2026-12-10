@@ -841,3 +841,124 @@ func TestThePanelFactsArePresentTenseOnly(t *testing.T) {
 		t.Fatalf("a disconnected frame carries readings: %+v", gone.Panel)
 	}
 }
+
+// dialogSnapshot is one printer reading with a dialog up, folded through the
+// reducer so what Decide is handed is what the driver is handed.
+func dialogSnapshot(t *testing.T, connected bool, tree map[string]string, age time.Duration, dialog *printer.Dialog) printer.Snapshot {
+	t.Helper()
+
+	record := printer.Record{ID: "printer-1", Name: "test printer", Connected: connected, Dialog: dialog}
+
+	if len(tree) > 0 {
+		record.State = make(map[string]json.RawMessage, len(tree))
+
+		for path, value := range tree {
+			record.State[path] = json.RawMessage(value)
+		}
+	}
+
+	state, err := printer.Apply(printer.State{}, record, nil, moment)
+	if err != nil {
+		t.Fatalf("folding the printer record: %v", err)
+	}
+
+	return state.Snapshot(moment.Add(age))
+}
+
+// TestADialogIsTheErrorColourWhateverTheState is the standing condition: while a
+// dialog is up the light is the error red and nothing is filled, whatever the
+// state says — a job printing, a pause, an idle machine, an error, and a reading
+// that has gone stale — and the dialog travels on the frame so a panel can say
+// what it is.
+func TestADialogIsTheErrorColourWhateverTheState(t *testing.T) {
+	tests := []struct {
+		name      string
+		tree      map[string]string
+		connected bool
+		age       time.Duration
+	}{
+		{"PRINTING", printingTree(printer.StatePrinting, percent(50)), true, 0},
+		{"PAUSED", printingTree(printer.StatePaused, percent(50)), true, 0},
+		{"ATTENTION", printingTree(printer.StateAttention, percent(50)), true, 0},
+		{"ERROR", printingTree(printer.StateError, nil), true, 0},
+		{"FINISHED", printingTree(printer.StateFinished, percent(100)), true, 0},
+		{"IDLE", printingTree(printer.StateIdle, nil), true, 0},
+		{"stale", printingTree(printer.StateAttention, percent(50)), true, staleAge},
+		{"disconnected", printingTree(printer.StateAttention, percent(50)), false, 0},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			dialog := &printer.Dialog{Code: "13109"}
+			frame := Decide(dialogSnapshot(t, test.connected, test.tree, test.age, dialog),
+				moment.Add(test.age), Config{LEDs: strip})
+
+			if frame.Colour != ColourError {
+				t.Fatalf("a dialog is drawn %v, want the error red %v", frame.Colour, ColourError)
+			}
+
+			if frame.Reason != ReasonDialog {
+				t.Fatalf("reason = %q, want %q", frame.Reason, ReasonDialog)
+			}
+
+			if frame.Lit != 0 || frame.Percent != -1 {
+				t.Fatalf("a dialog is filled to %d and says %d%%, want nothing filled and no percentage",
+					frame.Lit, frame.Percent)
+			}
+
+			if !frame.Dialog.Open || frame.Dialog.Code != dialog.Code {
+				t.Fatalf("the frame carries %+v, want the dialog open with code %q", frame.Dialog, dialog.Code)
+			}
+		})
+	}
+}
+
+// TestTheDialogCarriesTheMachinesOwnWordsAndCode proves nothing is invented on the
+// way through: the code comes from the record, the machine's own heading and body
+// come with it when it sent them, and a machine that sent only a number leaves the
+// words empty for the layout's own table to fill.
+func TestTheDialogCarriesTheMachinesOwnWordsAndCode(t *testing.T) {
+	tree := printingTree(printer.StateAttention, percent(50))
+
+	spoken := Decide(dialogSnapshot(t, true, tree, 0,
+		&printer.Dialog{Code: "13204", Title: "CRASH DETECTED", Text: "Retry the check?"}),
+		moment, Config{LEDs: strip})
+
+	if spoken.Dialog.Code != "13204" || spoken.Dialog.Title != "CRASH DETECTED" || spoken.Dialog.Text != "Retry the check?" {
+		t.Fatalf("the frame carries %+v, want the machine's own code and words", spoken.Dialog)
+	}
+
+	numeric := Decide(dialogSnapshot(t, true, tree, 0, &printer.Dialog{Code: "13805"}),
+		moment, Config{LEDs: strip})
+
+	if numeric.Dialog.Title != "" || numeric.Dialog.Text != "" {
+		t.Fatalf("a machine that sent only a number produced words: %+v", numeric.Dialog)
+	}
+}
+
+// TestClearingTheDialogBringsTheStatesPictureBack is the other half of a standing
+// condition: nothing is remembered, so the frame of the next reading is the one the
+// state always had — the colour, the fill and the reading, with no dialog on it.
+func TestClearingTheDialogBringsTheStatesPictureBack(t *testing.T) {
+	tree := printingTree(printer.StatePrinting, percent(50))
+
+	waiting := Decide(dialogSnapshot(t, true, tree, 0, &printer.Dialog{Code: "13109"}), moment, Config{LEDs: strip})
+	if !waiting.Dialog.Open {
+		t.Fatalf("the reading with a dialog did not put one on the frame: %+v", waiting.Dialog)
+	}
+
+	cleared := Decide(dialogSnapshot(t, true, tree, 0, nil), moment, Config{LEDs: strip})
+
+	if cleared.Dialog.Open {
+		t.Fatalf("the frame after a dialog carries one: %+v", cleared.Dialog)
+	}
+
+	if cleared.Colour != ColourPrinting || cleared.Reason != ReasonProgress {
+		t.Fatalf("the cleared frame is %v for reason %q, want the printing picture back", cleared.Colour, cleared.Reason)
+	}
+
+	if cleared.Lit != 24 || cleared.Percent != 50 {
+		t.Fatalf("the cleared frame is filled to %d and says %d%%, want 24 of 48 and 50%%",
+			cleared.Lit, cleared.Percent)
+	}
+}

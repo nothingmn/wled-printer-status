@@ -10,6 +10,47 @@ refusal. Name the route and the setting key, never a function or a file.
 A change that has landed but has not been released sits under `Unreleased` at
 the top, and `version:` in `module.yaml` is the newest released heading below it.
 
+## 0.10.0 — 2026-12-10
+
+**A dialog on the printer's own screen now reaches the light: it is red while it is open, and on a panel it
+says what is wrong in two lines.** No option is added, no route, no port and no egress entry: the five light
+slots and the five egress entries are the same five. What changes in `module.yaml` is its `version:` and the
+`sends:` sentence on each slot, which now names the dialog as part of the picture — so **re-add the module
+after upgrading**, as after every release whose manifest moves.
+
+- **A printer waiting on a person colours the light the error red.** While a dialog is open — a steel sheet
+  that is not on the bed, filament that has run out, a crash the machine stopped for — a strip and a panel
+  are the error red, and nothing is filled, whatever the state says. It holds for as long as the dialog is
+  open and it is not a transition: the machine is asking a question, and the light keeps saying so. When the
+  dialog is answered the ordinary picture is back on the next frame the module draws.
+- **That red is the error state's own colour, and it is red for every dialog there is.** It is the ERROR row
+  of the state table, so recolouring ERROR on the Colours screen recolours the dialog too, and it is not the
+  amber of ATTENTION — the state a printer is usually in while it waits. A filament-change prompt goes red
+  exactly as a crash does: a picture on a light cannot tell a question from a fault, and this module would
+  rather colour a harmless prompt red than leave a real fault looking like patience.
+- **The code is read from the device record and, when that is empty, from the printer's state tree.** The
+  typed dialog is the first source; `/dialog/code`, `/dialog/title` and `/dialog/text` are the second,
+  because a device listing has been seen answering "no dialog" while the same reading's state tree held the
+  code under a machine that was plainly waiting.
+- **A panel says what the fault is, in two lines.** The dialog's code becomes a short sentence in this
+  module's own words — the steel sheet, filament missing or the wrong type or run out, a crash, filament
+  stuck, a stopped print or hotend fan, a heater that is not heating, and the MMU where the number says
+  something certain — wrapped to two lines at the font's own size. A machine that sends its own title and
+  text instead of, or as well as, a number has those shown in preference: they are its words about its own
+  fault.
+- **A code this build has no words for shows the number and nothing else.** The panel says
+  `PRINTER NEEDS YOU` and `CODE 13805`: the light is still red, and the panel does not guess at what the
+  number means. A sentence nobody measured is a worse answer than the number a person can look up.
+- **The wording is this module's own, and always will be.** The published table of Prusa error codes is
+  GPL-3.0 and this module is MIT, so no sentence from it is copied into this repository, not even close
+  enough to be recognised as a copy. The numbers are facts; the words were written for this module. A test
+  walks the table against a copy of the published one when `PRUSA_ERROR_CODES_TABLE` points at it, and
+  fails on any sentence the two share.
+- **A dialog outranks everything else the light could be showing.** Not a moment fired by a transition and
+  not the word a state carries: while a dialog is open the light says the printer needs a person, because
+  that is the one thing on it somebody has to act on. The buttons are not drawn anywhere — a panel is a
+  light, it cannot answer a question, and a button on a wall that cannot be pressed is a lie.
+
 ## 0.9.4 — 2026-11-28
 
 **The three preview routes are scoped to the caller's own printers, and the tests that kept CI red since

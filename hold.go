@@ -226,6 +226,10 @@ func (w *writer) handBack(ctx context.Context) {
 //   - **The word does not fit the panel.** Refused here rather than at the paint, because a word
 //     that cannot be rasterised would otherwise cost a failed write, a widening retry and a dark
 //     panel. The state's colour stands, and the refusal is said once.
+//   - **A dialog is up.** The precedence is dialog.go's dialogHoldsTheLight: a machine asking for a
+//     person outranks the word its state carries, so a panel cannot be spelling ATTENTION in a
+//     yellow while the dialog's own sentence — the thing the person has to act on — is what it
+//     should be showing.
 func (w *writer) wordNow() (show, bool) {
 	if w.store == nil {
 		return show{}, false
@@ -233,6 +237,10 @@ func (w *writer) wordNow() (show, bool) {
 
 	standing := w.standing.Load()
 	if standing == nil || standing.state == "" {
+		return show{}, false
+	}
+
+	if dialogHoldsTheLight(standing.frame) {
 		return show{}, false
 	}
 

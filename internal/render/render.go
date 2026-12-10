@@ -114,7 +114,37 @@ const (
 	ReasonStarting Reason = "starting"
 	// ReasonPausedFrozen: the fill is the progress a paused print stopped at.
 	ReasonPausedFrozen Reason = "paused-frozen"
+	// ReasonDialog: the machine is waiting on a person, and what the light shows
+	// is that wait — the error colour, and on a panel the dialog's own words. A
+	// dialog outranks every picture below it in Decide's order.
+	ReasonDialog Reason = "dialog"
 )
+
+// Dialog is a dialog the printer is waiting on a person for, as a frame carries
+// it: whether there is one, the firmware's own number for the problem, and the
+// machine's heading and body when it sent them.
+//
+// It is a value with an Open flag rather than a pointer for the reason PanelFacts
+// is a value: a Frame is compared with == in this package's tests and by the
+// writer's "is this the same picture" check, and a pointer would make two frames
+// that say the same thing unequal.
+//
+// A machine that sends only a number sends a Code and no words; that is the
+// ordinary case, since the MK4's dialog carries a code and nothing else. Nothing
+// here is filled in for it — the words for a number are package main's, written
+// for this module, and a renderer that invented them would be a second table.
+type Dialog struct {
+	// Open reports that the machine is waiting on a person: the record carried a
+	// dialog.
+	Open bool
+	// Code is the firmware's code for the dialog, as the machine sent it, and
+	// empty when it sent none.
+	Code string
+	// Title and Text are the heading and the body of the machine's own screen, in
+	// the machine's words, and empty when it sent neither.
+	Title string
+	Text  string
+}
 
 // Config is what the decision needs that the printer does not report.
 type Config struct {
@@ -167,6 +197,16 @@ type Frame struct {
 	//
 	// It is empty unless the readings describe the printer now: see Decide.
 	Panel PanelFacts
+
+	// Dialog is the dialog the machine's screen is waiting on a person for, and Open is false
+	// when it is waiting for nothing. While it is open the whole frame is that wait: the colour
+	// is ColourError whatever the state says, nothing is filled, and a panel draws the dialog's
+	// own words instead of the job.
+	//
+	// A panel cannot answer a dialog — its buttons are not drawn anywhere, and a picture is not a
+	// button — so this is the picture saying what the problem is, for somebody who will walk over
+	// and answer it at the machine.
+	Dialog Dialog
 }
 
 // PanelFacts is what a panel's optional lines say that the frame's four own parts do not: how long
@@ -294,6 +334,10 @@ func (f Frame) Unfilled() wled.RGB {
 // bed, or a state that leaves its activity open — because a job that finished or was
 // stopped is a fact silence cannot retract, and the picture keeps the colour it has.**
 //
+//  0. A dialog the machine is waiting on → ColourError, nothing filled, and the dialog
+//     on the frame. It comes before everything, including silence: see the comment on
+//     the rule itself. A panel draws the dialog's words from the frame rather than the
+//     job's picture, and a light with no panel is the error colour alone.
 //  1. Not connected → ColourDisconnected, nothing filled. Stale at at, and not
 //     terminal → ColourStale, nothing filled. A terminal word — FINISHED or STOPPED —
 //     is not downgraded by silence: the state's own colour stands and rule 5 gives it
@@ -332,7 +376,38 @@ func Decide(snapshot printer.Snapshot, at time.Time, cfg Config) Frame {
 		Panel:   withPrinter(NoPanelFacts(), snapshot.Name),
 	}
 
-	// Rule 1 first. Everything below is a claim about the printer now, and these
+	// Rule 0 first, before the silence rules, and that order is a decision. A dialog is
+	// not a reading that ages: the host re-reads the record every fifteen seconds, but a
+	// dialog that simply stays up changes no value in the state tree, so a machine waiting
+	// on a person for a minute looks stale by this package's own clock while it is doing
+	// the one thing it can do — waiting. Silence from a printer with a dialog up is not
+	// doubt about the dialog, so the bright error colour and the dialog's words stand, and
+	// the dim red of a stale reading would be the light saying somebody has already
+	// answered it.
+	//
+	// The fill and the job's own picture go: a bar of progress beside a machine that has
+	// stopped to ask a question is a picture of something that is not happening.
+	//
+	// The colour is the **error state's**, taken from the same table every other state colour
+	// comes from rather than typed in here: a dialog is drawn as ERROR is drawn, so a person who
+	// has recoloured that row on the Colours screen gets that colour on the light. The driver
+	// then resolves it through the store exactly as it resolves every other state's, which is
+	// what makes this a reference to a state and not a red somebody picked in this package.
+	if snapshot.Dialog != nil {
+		colour, _ := ColourOf(printer.StateError)
+
+		frame.Colour, frame.Reason = colour, ReasonDialog
+		frame.Dialog = Dialog{
+			Open:  true,
+			Code:  snapshot.Dialog.Code,
+			Title: snapshot.Dialog.Title,
+			Text:  snapshot.Dialog.Text,
+		}
+
+		return frame
+	}
+
+	// Rule 1. Everything below is a claim about the printer now, and these
 	// two conditions are the ones under which no such claim may be made.
 	//
 	// Silence only downgrades a word a later reading could overturn. A job that has

@@ -2175,9 +2175,29 @@ func (d *driver) compose(snapshot printer.Snapshot, at time.Time) (render.Frame,
 	frame := render.Decide(snapshot, at, render.Config{LEDs: d.leds})
 
 	state, since := d.showing(snapshot, frame, at)
-	frame.Colour = d.colourOf(state, frame.Colour)
+
+	// A dialog is drawn in the error state's colour, and through the same door every other colour
+	// comes through: the Colours screen's row for ERROR when the operator has set one, and the
+	// table's own default when they have not. It is deliberately not the colour of the state the
+	// machine happens to be in — a dialog is almost always open on ATTENTION, whose amber says
+	// "waiting" and not "something is wrong" — and deliberately not a literal in this file.
+	frame.Colour = d.colourOf(dialogColourState(frame, state), frame.Colour)
 
 	return frame, state, since
+}
+
+// dialogColourState is the state whose colour a frame is drawn in when the frame is about a
+// dialog, and the frame's own state otherwise.
+//
+// It is one line and it is a function because the name of the state is the whole of the rule: a
+// dialog is the ERROR row, so a recoloured ERROR row recolours every dialog, and nothing else
+// about the dialog's picture refers to the machine's state at all.
+func dialogColourState(frame render.Frame, state string) string {
+	if dialogHoldsTheLight(frame) {
+		return printer.StateError
+	}
+
+	return state
 }
 
 // showing is the row of the state table this frame is about, and the moment this module began
@@ -2338,6 +2358,15 @@ func (d *driver) note(snapshot printer.Snapshot) []string {
 // spell — is one line and no picture, and the steady frame the driver already submitted stands. A
 // moment that failed must not take the light down with it.
 func (d *driver) fire(moments []string, frame render.Frame, state string) {
+	// A dialog outranks a moment: the precedence is in dialog.go's dialogHoldsTheLight, and this
+	// is the second of its three callers. A transition is still logged by note() — the history is
+	// the history — but nothing is painted over a machine that is asking for a person, and no line
+	// is written about a picture nobody saw. A moment is a few seconds of colour; the dialog lasts
+	// until somebody walks over, and it is the one thing on that wall that a person has to act on.
+	if dialogHoldsTheLight(frame) {
+		return
+	}
+
 	for _, id := range moments {
 		d.fireMoment(id, frame, state)
 	}
