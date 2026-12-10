@@ -4331,6 +4331,294 @@ and the binary is `3830d8ea…`, both the digests the running instance held when
 back is two halves — the store put back first, then the release re-staged with `module add -approve -settings`
 and **one** restart.
 
+## 20. `0.10.3`: a dialog that has cleared stays cleared
+
+**The release exists to meet one sentence the operator said: a dialog comes back after it clears.** `0.10.2`
+made the light follow the dialog off the telemetry stream, a window a second, and it followed the machine one
+moment too far. The tree the module accumulates keeps every path it was ever given, so the paths a dialog was
+raised with outlived it: while a dialog was up the tree was right, and the instant the machine said it was gone
+the tree still held `/dialog/code`, so the next thing to arrive put it back. Measured on the operator's own
+lights, once a second:
+
+```console
+15:15:04  printer IDLE, no code   frame 200,0,0 dialog   <- just cleared
+15:15:05  printer IDLE, no code   frame amber, panel amber, strip amber   <- 1 s: correct
+15:15:07  printer IDLE, no code   frame 200,0,0 dialog   <- WRONG: red again with no dialog
+15:15:10  printer IDLE, no code   frame amber           <- settles
+```
+
+An earlier clear relapsed for ten seconds the same way (`15:14:29`–`15:14:39`).
+
+**The change is an ordering, not a flag and not a counter.** A clear is now *dated*: the read that carries no
+dialog is an observation made at the moment the host answered, and the window that publishes `/dialog/code`,
+`/dialog/title` and `/dialog/text` as `null` is an observation made at the time its envelope carries. The state
+remembers the newest clear, and an observation may raise a dialog again only if it is **strictly newer** than
+that clear. A record read has no date of its own — the host's answer is its own cache of the tree and says
+nothing about when the machine published it — so it cannot outrank a clear it may predate; it can still fill in
+the heading and body for a dialog a window has already raised. A dialog the machine raises afterwards is a
+later observation and raises the light immediately, as before. Nothing an operator configures moves: same
+store, same schema 10, same routes, and `module.yaml`'s only changed line is its version.
+
+**Both halves of the version moved together, and no tag exists.**
+
+```console
+$ grep -n '^version:' module.yaml
+17:version: 0.10.3
+$ grep -n 'release = extension.Version' main.go
+129:\trelease = extension.Version("0.10.3")
+$ git tag --list 'v0.10*'
+v0.10.0                                    # v0.10.1, v0.10.2 and v0.10.3 are all untagged
+$ git diff 2814a83..41c9f1a -- module.yaml | grep '^[+-][^+-]'
+-version: 0.10.2
++version: 0.10.3
+$ git diff --name-only 2814a83..41c9f1a -- openapi.json | wc -l
+0                                          # no route added or removed
+```
+
+**The release is seven files changed and 348 lines added**, and the ones that decide the behaviour are
+`internal/printer/printer.go` (the dated clear, and the refusal of an observation that is not newer) and
+`internal/printer/device.go` (the record's dialog no longer raising one over a clear):
+
+```console
+$ git diff --stat 2814a83..41c9f1a
+ CHANGELOG.md                          |  18 +++++
+ internal/printer/device.go            |  36 ++++++++-
+ internal/printer/dialogfreshness_test.go | 196 +++++++++++++++++++++++++++++
+ internal/printer/printer.go           |  90 +++++++++++++++-
+ internal/printer/telemetry.go         |   6 +-
+ main.go                               |   2 +-
+ module.yaml                           |   2 +-
+ 7 files changed, 348 insertions(+), 10 deletions(-)
+```
+
+**The three new tests fail on `2814a83`, and the dialog tests that already passed there still pass.** The rule
+is what is absent on `2814a83` — and so is the *field* the rule needs, because `Update` had no observation time
+at all — so the before tree is `2814a83` plus that one field and its envelope wiring, plumbing and no rule, and
+the new test file copied in unchanged. What the run measures is then the defect rather than a compile error.
+
+```console
+$ # export 2814a83, add Update.Seen + the envelope's time, copy the new test file in
+$ go test ./internal/printer/ -count=1 -run 'TestAReplayedWindow|TestADialogObservedAfterTheClear|TestAReadThatHasNotCaughtUp' -v
+=== RUN   TestAReplayedWindowDoesNotRaiseAClearedDialogAgain
+    dialogfreshness_test.go:242: 1 s after the clear, a replayed window raised &{Code:13805 Title: Text:} again: the dialog came back
+--- FAIL: TestAReplayedWindowDoesNotRaiseAClearedDialogAgain (0.00s)
+=== RUN   TestADialogObservedAfterTheClearRaisesItImmediately
+    dialogfreshness_test.go:271: an observation at the instant of the clear raised &{Code:13813 Title: Text:}: not newer is not newer
+--- FAIL: TestADialogObservedAfterTheClearRaisesItImmediately (0.00s)
+=== RUN   TestAReadThatHasNotCaughtUpDoesNotBringTheClearedDialogBack
+    dialogfreshness_test.go:311: a read that had not caught up brought &{Code:13805 Title: Text:} back
+--- FAIL: TestAReadThatHasNotCaughtUpDoesNotBringTheClearedDialogBack (0.00s)
+```
+
+**What each one pins.** `TestAReplayedWindowDoesNotRaiseAClearedDialogAgain` replays the window that raised the
+dialog once a second for twelve seconds after the clear — the ten the operator counted and two more — and fails
+on the first replay if the dialog comes back, or if the code reappears in the accumulated tree.
+`TestADialogObservedAfterTheClearRaisesItImmediately` checks both sides of the ordering: an observation at the
+very instant of the clear is not newer and is refused (this is the half that fails on `0.10.2`), and one a
+microsecond later raises the dialog in the same fold. `TestAReadThatHasNotCaughtUpDoesNotBringTheClearedDialogBack`
+is the live mechanism, in both places a record carries a dialog — the tree it holds and its typed `Dialog`
+field — and then shows that a window newer than the clear still raises it, so the suppression is about age and
+not about the source. The five `dialogfreshness_test.go` tests that shipped with `0.10.2` — arrival on the
+stream, precedence over a read that has not caught up, clearing on a read with no dialog, a window not
+forgetting the dialog it just brought, and the path-root guard — pass on both trees.
+
+**Test counts, same command on both trees, `-count=1` with no cache:**
+
+```console
+$ go test ./... -count=1 -v | grep -c '^--- PASS'
+2814a83 (as committed)   546 passing   0 failing   2 skipped
+0.10.3 (41c9f1a)         549 passing   0 failing   2 skipped
+```
+
+The two skips are the same on both: `TestDialogWordingIsNotThePublishedTable` (it needs
+`PRUSA_ERROR_CODES_TABLE`, a copy of a GPL-3.0 table that may not be committed here) and
+`TestTheInstalledStoreMigratesToThisBuild` (it needs the installed store in place).
+
+**The gates were clean on the working tree and again on the committed commit, from `git archive 41c9f1a`.**
+The export was 189 files; each gate ran in `golang:1.26.11`. The export carries no SDK, so the core checkout
+was mounted at `/work/prusa-connect` and `.core` recreated as `/work/prusa-connect` inside it.
+
+```console
+$ gofmt -l .                      # printed nothing
+$ go build ./...                  BUILD_OK
+$ go vet ./...                    VET_OK
+$ go test ./... -count=1
+ok  github.com/nothingmn/wled-printer-status            7.430s
+ok  github.com/nothingmn/wled-printer-status/internal/ddp     0.006s
+ok  github.com/nothingmn/wled-printer-status/internal/matrix    0.004s
+ok  github.com/nothingmn/wled-printer-status/internal/printer    0.005s
+ok  github.com/nothingmn/wled-printer-status/internal/render    0.005s
+ok  github.com/nothingmn/wled-printer-status/internal/text    0.004s
+ok  github.com/nothingmn/wled-printer-status/internal/wled    0.251s
+$ CGO_ENABLED=1 go test -race ./...
+ok  …/internal/printer    1.024s      # and the other six packages, all ok
+```
+
+**The browser half is unchanged for the fifth release running**, so it is the running bundle copied and proved
+by digest rather than rebuilt:
+
+```console
+$ git diff --stat 2814a83..41c9f1a -- ui/          # printed nothing
+$ sha256sum release/ui/index.js release/ui/locales/en.json
+800e3992eae578f978e15bb701a92c35ca88eab154c2785b3890fdcd44455f6a  release/ui/index.js
+19924148a6f00bd6ecf5689ae62eccaf788e09858c93150816bc5d2fdf9c8e96  release/ui/locales/en.json
+```
+
+**The release directory is ten files and `checksums.txt`, and the manifest in it is the commit's
+`module.yaml` by hash.** It is `e9a8dc37…`, byte-identical to `git show 41c9f1a:module.yaml`, and it says
+`version: 0.10.3`.
+
+| file | bytes | sha256 |
+|---|---|---|
+| `CHANGELOG.md` | 94,723 | `0bad22e97ab3f596749587059d6fd42469a86d6f8c8d5f546cc28ba31dc2e20f` |
+| `LICENSE` | 1,069 | `5922decdb71cc6bd930fe689cb1e2d55fd8b7d9ceb198245ce67d9eec4474c8e` |
+| `module.yaml` | 16,842 | `e9a8dc37d1f259bb8b18068981865df37647f9779401de37cbb4f9eaeb2d016d` |
+| `README.md` | 67,274 | `c32cb3db5798c332fb60e5be07a507d147936b5f65cde2cb5fabc06b8d775dba` |
+| `ui/index.js` | 305,175 | `800e3992eae578f978e15bb701a92c35ca88eab154c2785b3890fdcd44455f6a` |
+| `ui/locales/en.json` | 57,608 | `19924148a6f00bd6ecf5689ae62eccaf788e09858c93150816bc5d2fdf9c8e96` |
+| `wled-printer-status_darwin_arm64` | 11,658,434 | `d9aae778acec17454cfaedfc5567530d94845e4bfd74d8b1b31b4af57b7571e1` |
+| `wled-printer-status_linux_amd64` | 12,187,933 | `27fcb543e8b60d836c1a655d0170a0693a904cebccc34a9a3a2718f3fd9249ac` |
+| `wled-printer-status_linux_arm64` | 11,337,721 | `d0157f1fa5cfa7b48fc308b48e71bbec23b7d9fddaeb48ac010e168dfda1f1e1` |
+| `wled-printer-status_windows_amd64.exe` | 12,370,432 | `4a8d5d9e396dfb98685ab5bc502cb839eb748f6205367eef8dea2dade5f379c2` |
+
+```console
+$ docker exec -u 10001 prusa_connect sh -c 'cd /config/config.d/wled-release-41c9f1a && id -u && sha256sum -c checksums.txt; echo EXIT=$?'
+10001
+CHANGELOG.md: OK
+LICENSE: OK
+module.yaml: OK
+README.md: OK
+ui/index.js: OK
+ui/locales/en.json: OK
+wled-printer-status_darwin_arm64: OK
+wled-printer-status_linux_amd64: OK
+wled-printer-status_linux_arm64: OK
+wled-printer-status_windows_amd64.exe: OK
+EXIT=0
+```
+
+**Staging this release needed one correction the last release did not**, and it is worth recording because it
+will happen again: `docker cp` writes the files as the host's own uid, and this container drops
+`CAP_DAC_OVERRIDE`, so neither `docker exec -u 0 chown` nor the module's own user can change them afterwards.
+The ownership was corrected from a second container with the config volume mounted as its root:
+
+```console
+$ docker run --rm -v prusa-connect_prusa_connect_config:/c golang:1.26.11 \
+    sh -c 'chown -R 10001:10001 /c/wled-release-41c9f1a && chmod 755 /c/wled-release-41c9f1a'
+$ docker run --rm -v prusa-connect_prusa_connect_config:/c golang:1.26.11 \
+    sh -c 'chown 10001:10001 /c/wled-settings-41c9f1a.json && chmod 644 /c/wled-settings-41c9f1a.json'
+```
+
+**Installed with `-settings`, one restart.** The settings document is
+`/config/config.d/wled-settings-41c9f1a.json`, 157 B, `67708f23…` — the same document `0.10.1` and `0.10.2`
+were installed with, because the five options did not change and this is not a new approval:
+
+```console
+$ docker exec prusa_connect /prusa_connect module add \
+    github.com/nothingmn/wled-printer-status@0.10.3 \
+    -from /config/config.d/wled-release-41c9f1a \
+    -approve -settings /config/config.d/wled-settings-41c9f1a.json
+installed com.github.aux.nothingmn.wled-printer-status/wled-printer-status as sink:wled-printer-status
+  files       config/config.d/modules/wled-printer-status
+  namespace   com.github.aux.nothingmn.wled-printer-status
+  checksums   10 files verified against checksums.txt
+  setting     light1_address … light5_address   (the five settings, unchanged from 0.10.2)
+  connects to the host in the setting light1_address port 80,4048 from the process: …
+  granted     org:local#viewer@sink:wled-printer-status for observe. The viewer role also carries view_resource, read_storage
+  may check   whether a person may configure_resource (checks)
+  may check   whether a person may operate_resource (checks)
+  memory      32 MiB, set by the author (memory_mib)
+  enabled     yes
+```
+
+The install exited `0`. **Exactly one `docker restart prusa_connect`** followed, and the module was serving
+`0.10.3` two seconds later:
+
+```console
+$ docker inspect -f 'StartedAt={{.State.StartedAt}} RestartCount={{.RestartCount}} Health={{.State.Health.Status}}' prusa_connect
+StartedAt=2026-12-10T22:24:58.67074195Z RestartCount=0 Health=healthy
+$ docker logs prusa_connect | grep 'wled-printer-status 0.10.3 is serving on stdio'
+time=2026-12-10T22:25:00.347Z level=INFO msg="wled-printer-status 0.10.3 is serving on stdio as pid 49"
+time=2026-12-10T22:25:00.367Z level=INFO msg="wled-printer-status: the set this start runs is the one in this module's own store at /config/config.d/module-data/wled-printer-status/config.json, schema version 10 (2 bindings); the settings are a migration source and are not applied again"
+```
+
+**The linux binary is `27fcb543…` at 12,187,933 B, and it is the digest `resources.json` records as the
+service checksum**: the file the release holds, the file the core copied into `modules/`, and the declaration's
+own record of it are one hash.
+
+```console
+$ python3 …   # the declaration, read out of config/config.d/resources.json
+version: 0.10.3  constraint: 0.10.3  source: /config/config.d/wled-release-41c9f1a
+service checksum: sha256:27fcb543e8b60d836c1a655d0170a0693a904cebccc34a9a3a2718f3fd9249ac
+assets  checksum: sha256:3af5ba427d870abcc0c1a26e75bf0953a6f34daeb18f3e60d7e696be0a8c225a
+```
+
+### The proofs, each with its answer
+
+| read | answer |
+|---|---|
+| `GET …/status` | `200`, `build` `{"version":"0.10.3","contract":1,"store_schema":10,…}`, **two** bindings, `last_send.ok: true` on both, `Hermes MK4` `connected: true` |
+| `GET /api/v1/readiness` | `200`, `ready: true`, `serving 7 declared 7`, `blocked: []` |
+| the store | `version 10`, 2,259 B, `c80b4238…a8979` — unchanged from before the install |
+| the module's errors | `docker logs prusa_connect \| grep -c level=ERROR` → `0` (after the install and again after the sample) |
+| memory | `VmRSS` and `VmHWM` **17,448 kB** = **17.0 MiB against the 32 MiB cap**; `VmSize` 1,238,332 kB is the Go runtime's untouched reserve |
+
+**One preview was refused before anything was dialled**, naming a controller this instance does not drive, and
+both lights' `last_send` stamps were taken either side of it. No preview was run against a real light and
+neither light's configuration was written.
+
+```console
+$ curl -s -w 'HTTP=%{http_code}' -X POST '…/preview-finished?light=http://10.0.0.199'
+HTTP=404
+{"code":"com.github.aux.nothingmn.wled-printer-status/CONTROLLER_NOT_FOUND",
+ "title":"This module drives no controller of that name",
+ "detail":"This module drives no light called \"http://10.0.0.199\" that you may see. It drives 10.0.0.136, 10.0.0.253.",
+ "params":{"controller":"http://10.0.0.199"},"retryable":false,"status":404,"instance":"/preview-finished"}
+
+BEFORE http://10.0.0.136 {"at":"2026-12-10T22:25:01.386277158Z","ok":true}
+BEFORE http://10.0.0.253 {"at":"2026-12-10T22:25:01.455722753Z","ok":true}
+AFTER  http://10.0.0.136 {"at":"2026-12-10T22:25:01.386277158Z","ok":true}
+AFTER  http://10.0.0.253 {"at":"2026-12-10T22:25:01.455722753Z","ok":true}
+```
+
+### The three minutes, and the one thing that was not there
+
+**No dialog appeared or cleared inside the sample, so the relapse was not observed live.** The printer was
+`IDLE` with no code at every one of the **180 readings**, from `15:25:46` to `15:28:46` MST — the machine raised
+nothing, so there was no clear for the fix to hold. **The relapse is proved by the tests and not yet by the
+lights**: it can only be shown by a dialog clearing, and that needs one to be raised and answered.
+
+What the window does prove is that the released binary holds a steady state and that every surface agrees on
+it. Reading, once a second: the printer state, the module's frame colour and reason, the panel's own segment 2
+on `10.0.0.253`, that controller's `/json/info` `live`, and the strip `10.0.0.136`'s segment 0.
+
+```console
+$ python3 /tmp/sample.py 180
+15:25:46 state=IDLE code=- frame=210,165,0 reason=not-a-live-job panel=210,165,0 panellive=False live=False strip=210,165,0
+…
+15:28:46 state=IDLE code=- frame=210,165,0 reason=not-a-live-job panel=210,165,0 panellive=False live=False strip=210,165,0
+---- transitions ----
+15:25:46  first: {'state': 'IDLE', 'code': '-', 'frame': '210,165,0', 'reason': 'not-a-live-job',
+                  'panel': '210,165,0', 'panellive': False, 'live': False, 'strip': '210,165,0'}
+samples: 180
+```
+
+**180 readings, zero transitions, all five surfaces identical in every one.** No `live=true` anywhere, which is
+the right resting state for a printer with no job: the panel is not being pushed pixels, so it holds its own
+configuration's colour, and that colour is the frame's amber because both controllers were left in the frame's
+colour by the release before this one.
+
+**The way back is `/home/robchartier/wled-rollback/0.10.3-41c9f1a/`, and it holds `0.10.2`.** It carries
+`release/wled-release-8a59b44/` (the eleven files including `checksums.txt`, which answers OK ten times),
+`installed/` with the binary `cb7b6142…` and the bundle the host ran, the schema-10 store as
+`store/config.json` (`c80b4238…a8979`, 2,259 B) with `.owner` and its one snapshot, `resources.json`
+(`2b504d56…`), `wled-settings-8a59b44.json` (`67708f23…`, 157 B) and `ROLLBACK-0.10.2-8a59b44.md`. Its
+`SHA256SUMS` lists 24 entries and `sha256sum -c SHA256SUMS` answered OK for all 24 with exit `0`; a canonical
+`tar` of those 24 files hashes to `dbfccbc836a74f1f02e3911564f593834ec5bf320bfc1acae10f628396a2f942`. The
+store it archives is `c80b4238…a8979` and the binary is `cb7b6142…`, both the digests the running instance held
+when the archive was taken. The way back is two halves — the store put back first, then the release re-staged
+with `module add -approve -settings` and **one** restart.
+
 ## Two facts a reader has to know
 
 - **Installing restarts the core.** `module add` writes the record; a core that is already answering read
