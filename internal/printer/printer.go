@@ -73,6 +73,15 @@ type Update struct {
 	Path string
 	// Value is the node's JSON value, exactly as the host published it.
 	Value json.RawMessage
+	// Seen is when the host published this value, from the frame's own envelope, and the zero
+	// time for a frame that carried none.
+	//
+	// It is here for one reason: a window that arrives late is still an old observation, so a
+	// value has to be ordered by when the machine published it rather than by when this module
+	// happened to fold it. The dialog is the path where that matters — see State.dialogGoneAt —
+	// because a replayed window carrying a dialog that has since been answered would otherwise
+	// put the light back to red seconds after the machine said it was gone.
+	Seen time.Time
 }
 
 // Issue is one thing the host found wrong with the printer, as the device
@@ -156,6 +165,21 @@ type State struct {
 	record     Record
 	tree       map[string]json.RawMessage
 	lastChange time.Time
+
+	// dialogGoneAt is the moment of the newest observation that said the machine is waiting on
+	// nobody, and the zero time before one has been made.
+	//
+	// It exists so that a dialog stays dismissed. The dialog's paths are accumulated like every
+	// other path, and the module reads the dialog from three places — the tree, the record's own
+	// field, and the record's tree — of which only a telemetry frame carries a date. So the clear
+	// is stamped, and no observation that is not *newer than the clear* may raise a dialog again:
+	// a replayed window, and a record read whose cache has not caught up, are both older than the
+	// instant the machine said it was done, however late they arrive here.
+	//
+	// A dialog the machine raises afterwards is stamped later than the watermark and raises
+	// normally. The watermark is a moment and not a flag, which is the whole of the fix: a flag
+	// would refuse the next dialog too, and a counter of arrivals would call a late window new.
+	dialogGoneAt time.Time
 }
 
 // Apply folds one device record and one batch of telemetry into the next state.
@@ -178,9 +202,10 @@ type State struct {
 // unreadable number is one path, not one failed batch.
 func Apply(previous State, record Record, updates []Update, at time.Time) (State, error) {
 	next := State{
-		record:     copyRecord(record),
-		tree:       make(map[string]json.RawMessage, len(previous.tree)+len(record.State)+len(updates)),
-		lastChange: previous.lastChange,
+		record:       copyRecord(record),
+		tree:         make(map[string]json.RawMessage, len(previous.tree)+len(record.State)+len(updates)),
+		lastChange:   previous.lastChange,
+		dialogGoneAt: previous.dialogGoneAt,
 	}
 
 	for path, value := range previous.tree {
@@ -189,19 +214,84 @@ func Apply(previous State, record Record, updates []Update, at time.Time) (State
 
 	var problems []error
 
+	// The record's tree is undated: the host answers with its own cache of what the machine
+	// publishes, and nothing in the answer says when the machine published it. So a dialog path
+	// from here is an observation with no time, and an observation with no time is older than a
+	// clear that has been seen — see State.dialogGoneAt. It is dropped rather than folded, which
+	// is what stops every telemetry window re-applying the dialog its record still carries.
 	for path, value := range record.State {
+		if isDialogPath(path) && !previous.dialogRaises(time.Time{}) {
+			continue
+		}
+
 		if err := next.put(path, value, at); err != nil {
 			problems = append(problems, err)
 		}
 	}
 
 	for _, update := range updates {
+		if isDialogPath(update.Path) && !previous.dialogRaises(update.Seen) {
+			continue
+		}
+
 		if err := next.put(update.Path, update.Value, at); err != nil {
 			problems = append(problems, err)
 		}
 	}
 
+	next.observeWindow(updates, at)
+
 	return next, errors.Join(problems...)
+}
+
+// observeWindow records what one telemetry window said about the dialog, and drops the accumulated
+// subtree when the window is the one that says it is gone.
+//
+// A window is a patch and not a whole tree, so a window carrying no dialog path says nothing about
+// the dialog and is left alone. A window carrying them all as null is the machine closing it, dated
+// by the newest of those frames, and from that moment the paths are gone and no older observation
+// may put them back.
+func (s *State) observeWindow(updates []Update, at time.Time) {
+	raised, goneAt, said := windowDialog(updates)
+	if !said || raised {
+		return
+	}
+
+	// A frame with no time in its envelope is still the observation in hand, so the clear is dated
+	// by the moment it was folded. Arrival is never used to make a dialog *newer* than a clear,
+	// which is the only direction that could resurrect one.
+	if goneAt.IsZero() {
+		goneAt = at
+	}
+
+	if goneAt.After(s.dialogGoneAt) {
+		s.dialogGoneAt = goneAt
+	}
+
+	s.forgetDialog()
+}
+
+// windowDialog is what one window's frames said about the dialog: whether one of them carries a
+// dialog, the newest moment among the frames that mentioned it, and whether any frame mentioned it
+// at all.
+func windowDialog(updates []Update) (raised bool, goneAt time.Time, said bool) {
+	for _, update := range updates {
+		if !isDialogPath(update.Path) {
+			continue
+		}
+
+		said = true
+
+		if update.Seen.After(goneAt) {
+			goneAt = update.Seen
+		}
+
+		if stateText(update.Value) != "" {
+			raised = true
+		}
+	}
+
+	return raised, goneAt, said
 }
 
 // WithUpdates folds one batch into the state it already carries and keeps the
@@ -220,10 +310,21 @@ func (s State) WithUpdates(updates []Update, at time.Time) (State, error) {
 // already answered. That is not hypothetical: the tree the module accumulates keeps every path it
 // was ever given, so without this the `/dialog/code` a machine published once would outlive the
 // dialog by as long as the process ran.
+//
+// The read dates that clear, and the date is what keeps it cleared. A read answered at a moment
+// says what the host holds at that moment, so "no dialog" is an observation made then; the moment
+// is remembered and no older observation may raise a dialog over it afterwards — a replayed
+// telemetry window, or another read whose cache still carries the code. A read that *does* carry a
+// dialog is not a raise by itself: its tree is undated, so it may only fill in the words for a
+// dialog a window has already raised (see Apply).
 func (s State) WithRecord(record Record, at time.Time) (State, error) {
 	next, err := Apply(s, record, nil, at)
 
 	if dialogInState(record.State) == nil && record.Dialog == nil {
+		if at.After(next.dialogGoneAt) {
+			next.dialogGoneAt = at
+		}
+
 		next.forgetDialog()
 	}
 

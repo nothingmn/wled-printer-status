@@ -3,6 +3,7 @@ package printer
 import (
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/prusa3d/prusa-connect/sdk/event"
 )
@@ -16,7 +17,11 @@ import (
 // needs.
 type sample struct {
 	Source string `json:"source"`
-	Data   struct {
+	// Time is when the host published this frame, and the observation's own date. It is read for
+	// the dialog's sake: a window that arrives late is still an old observation, and the dialog is
+	// the one reading where "older than the clear I have seen" must mean "do not show it".
+	Time time.Time `json:"time"`
+	Data struct {
 		Path  string          `json:"path"`
 		Value json.RawMessage `json:"value"`
 	} `json:"data"`
@@ -52,7 +57,7 @@ func Updates(frames []json.RawMessage, deviceID string) []Update {
 			continue
 		}
 
-		updates = append(updates, Update{Path: decoded.Data.Path, Value: decoded.Data.Value})
+		updates = append(updates, Update{Path: decoded.Data.Path, Value: decoded.Data.Value, Seen: decoded.Time})
 	}
 
 	return updates

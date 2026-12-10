@@ -157,3 +157,185 @@ func TestTheDialogPathRootCoversEveryoneTheTreeHolds(t *testing.T) {
 		}
 	}
 }
+
+// seenAt is one frame of a window with the moment the host published it. The moment is what orders
+// one observation against another: a frame that arrives late is still an old observation.
+func seenAt(path, value string, at time.Time) Update {
+	return Update{Path: path, Value: json.RawMessage(value), Seen: at}
+}
+
+// dialogWindowAt is one window's worth of the dialog subtree, dated by the host: the paths the
+// machine publishes as the dialog opens, or a null for each of them as it closes.
+func dialogWindowAt(code, title, text string, at time.Time) []Update {
+	return []Update{
+		seenAt(PathDialogCode, code, at),
+		seenAt(PathDialogTitle, title, at),
+		seenAt(PathDialogText, text, at),
+	}
+}
+
+// raiseThenClear is the fixture the relapse tests share: a `13805` raised on the stream at one
+// moment and answered at another, folded in that order.
+func raiseThenClear(t *testing.T, clearedAt time.Time) State {
+	t.Helper()
+
+	raisedAt := appliedAt
+
+	state, err := Apply(State{}, Record{ID: "d1", Connected: true},
+		dialogWindowAt(`"13805"`, "", "", raisedAt), raisedAt)
+	if err != nil {
+		t.Fatalf("folding the raise: %v", err)
+	}
+
+	if got := state.Snapshot(raisedAt).Dialog; got == nil || got.Code != "13805" {
+		t.Fatalf("the fixture never raised the dialog: %+v", got)
+	}
+
+	state, err = state.WithUpdates(dialogWindowAt("null", "null", "null", clearedAt), clearedAt)
+	if err != nil {
+		t.Fatalf("folding the clear: %v", err)
+	}
+
+	if got := state.Snapshot(clearedAt).Dialog; got != nil {
+		t.Fatalf("the fixture never cleared the dialog: %+v", got)
+	}
+
+	return state
+}
+
+// TestAReplayedWindowDoesNotRaiseAClearedDialogAgain is the relapse the operator measured on
+// 2026-12-10, written down as the seconds it lasted:
+//
+//	15:15:04  printer IDLE, no code   frame 200,0,0 dialog   just cleared
+//	15:15:05  printer IDLE, no code   frame amber           correct
+//	15:15:07  printer IDLE, no code   frame 200,0,0 dialog  WRONG: red again with no dialog
+//	15:15:10  printer IDLE, no code   frame amber           settles
+//
+// An earlier clear relapsed for ten seconds the same way. The cause is the accumulated tree: the
+// machine publishes a window a second, a window delivered late carries the dialog it carried when
+// it was published, and folding it put the paths back — so a dialog the machine had answered was
+// asserted again by an observation that was *older* than the clear.
+//
+// A dialog is now ordered by when the machine published it rather than by when it arrived, so a
+// replay of the observation that raised it cannot raise it again, however many seconds it goes on.
+func TestAReplayedWindowDoesNotRaiseAClearedDialogAgain(t *testing.T) {
+	const relapse = 12
+
+	raisedAt := appliedAt
+	clearedAt := appliedAt.Add(3 * time.Second)
+
+	state := raiseThenClear(t, clearedAt)
+
+	// One window a second for twelve seconds — the ten the operator counted and two more — each of
+	// them a replay of the window that raised the dialog, each arriving later than the clear.
+	for second := 1; second <= relapse; second++ {
+		arrivedAt := clearedAt.Add(time.Duration(second) * time.Second)
+
+		var err error
+
+		state, err = state.WithUpdates(dialogWindowAt(`"13805"`, "", "", raisedAt), arrivedAt)
+		if err != nil {
+			t.Fatalf("folding the replayed window %d: %v", second, err)
+		}
+
+		if got := state.Snapshot(arrivedAt).Dialog; got != nil {
+			t.Fatalf("%d s after the clear, a replayed window raised %+v again: the dialog came back", second, got)
+		}
+
+		if _, held := state.tree[PathDialogCode]; held {
+			t.Fatalf("%d s after the clear, the replayed code is back in the accumulated tree", second)
+		}
+	}
+}
+
+// TestADialogObservedAfterTheClearRaisesItImmediately is the other half of the ordering, and the
+// half that keeps the fix from being a dialog switch that is stuck off: the watermark refuses an
+// observation that is not newer than the clear, and an observation that *is* newer raises the
+// dialog in the same fold, with no read and no second window in between.
+//
+// The boundary is checked as well as the raise, because that is where arrival order and observation
+// order disagree: a window published at the instant of the clear is not newer than the clear, and it
+// is refused — 0.10.2 raised it, which is exactly the relapse.
+func TestADialogObservedAfterTheClearRaisesItImmediately(t *testing.T) {
+	clearedAt := appliedAt.Add(3 * time.Second)
+
+	state := raiseThenClear(t, clearedAt)
+
+	// An observation at the very instant of the clear is not newer than it.
+	state, err := state.WithUpdates(dialogWindowAt(`"13813"`, "", "", clearedAt), clearedAt.Add(time.Second))
+	if err != nil {
+		t.Fatalf("folding the same-instant window: %v", err)
+	}
+
+	if got := state.Snapshot(clearedAt.Add(time.Second)).Dialog; got != nil {
+		t.Fatalf("an observation at the instant of the clear raised %+v: not newer is not newer", got)
+	}
+
+	// A microsecond later is a later observation, and a genuinely new dialog.
+	later := clearedAt.Add(time.Microsecond)
+
+	state, err = state.WithUpdates(dialogWindowAt(`"13813"`, "", "", later), clearedAt.Add(2*time.Second))
+	if err != nil {
+		t.Fatalf("folding the later window: %v", err)
+	}
+
+	got := state.Snapshot(clearedAt.Add(2 * time.Second)).Dialog
+	if got == nil || got.Code != "13813" {
+		t.Fatalf("a dialog observed after the clear gave %+v, want it raised at once", got)
+	}
+}
+
+// TestAReadThatHasNotCaughtUpDoesNotBringTheClearedDialogBack is the live half of the same defect:
+// the fifteen-second read is the host's own cache of the tree, and a read answered just after a
+// clear can still carry the code the machine has already been answered for. Its content is undated —
+// nothing in the record says when the machine published it — so it cannot outrank a clear, and the
+// dialog does not come back through either of the two places a record carries one.
+func TestAReadThatHasNotCaughtUpDoesNotBringTheClearedDialogBack(t *testing.T) {
+	clearedAt := appliedAt.Add(3 * time.Second)
+
+	state := raiseThenClear(t, clearedAt)
+
+	// The host's cache, still carrying the code in the tree the record holds.
+	stale := Record{ID: "d1", Connected: true, State: map[string]json.RawMessage{
+		PathDialogCode:  json.RawMessage(`"13805"`),
+		PathDialogTitle: json.RawMessage(`""`),
+		PathDialogText:  json.RawMessage(`""`),
+	}}
+
+	state, err := state.WithRecord(stale, clearedAt.Add(2*time.Second))
+	if err != nil {
+		t.Fatalf("folding the stale read: %v", err)
+	}
+
+	if got := state.Snapshot(clearedAt.Add(2 * time.Second)).Dialog; got != nil {
+		t.Fatalf("a read that had not caught up brought %+v back", got)
+	}
+
+	if _, held := state.tree[PathDialogCode]; held {
+		t.Fatal("the stale read left the dialog's own path in the accumulated tree")
+	}
+
+	// The same read, with the dialog in the record's typed field instead of its tree.
+	typed := Record{ID: "d1", Connected: true, Dialog: &Dialog{Code: "13805"}}
+
+	state, err = state.WithRecord(typed, clearedAt.Add(3*time.Second))
+	if err != nil {
+		t.Fatalf("folding the stale typed read: %v", err)
+	}
+
+	if got := state.Snapshot(clearedAt.Add(3 * time.Second)).Dialog; got != nil {
+		t.Fatalf("the record's own field brought %+v back", got)
+	}
+
+	// And a window that arrives afterwards and is newer than the clear still raises it: the
+	// suppression is about age, not about the record being the source.
+	state, err = state.WithUpdates([]Update{seenAt(PathDialogCode, `"13805"`, clearedAt.Add(4*time.Second))},
+		clearedAt.Add(4*time.Second))
+	if err != nil {
+		t.Fatalf("folding the new window: %v", err)
+	}
+
+	if got := state.Snapshot(clearedAt.Add(4 * time.Second)).Dialog; got == nil || got.Code != "13805" {
+		t.Fatalf("a dialog the machine raised after the clear gave %+v, want it up again", got)
+	}
+}

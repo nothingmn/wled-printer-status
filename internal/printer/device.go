@@ -3,6 +3,7 @@ package printer
 import (
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/prusa3d/prusa-connect/sdk/deviceapi"
 )
@@ -133,7 +134,35 @@ func (s State) dialog() *Dialog {
 		return fromTree
 	}
 
+	// The tree says nothing at all about a dialog, so the record's own field is the only word there
+	// is — and a record carries no date. A clear that has been observed is newer than an undated
+	// observation, so a read whose cache has not caught up cannot raise the dialog again through
+	// here either: that was the relapse, a light back to red three seconds after the machine said
+	// it was done.
+	if !s.dialogRaises(time.Time{}) {
+		return nil
+	}
+
 	return copyDialog(held)
+}
+
+// dialogRaises reports whether an observation made at seen may say a dialog is up, given the clear
+// this state has already seen.
+//
+// An undated observation — the zero time, which is every read — may raise a dialog only while no
+// clear has been observed at all. A dated one may raise one whenever it is strictly newer than the
+// clear. That is the whole ordering: a later dialog raises immediately, an older one never again.
+func (s State) dialogRaises(seen time.Time) bool {
+	if s.dialogGoneAt.IsZero() {
+		return true
+	}
+
+	return seen.After(s.dialogGoneAt)
+}
+
+// isDialogPath reports whether one path of the tree belongs to the dialog's own subtree.
+func isDialogPath(path string) bool {
+	return strings.HasPrefix(path, dialogPathRoot)
 }
 
 // dialogSubtree reports the dialog the accumulated tree holds, and whether it holds the subtree at
@@ -161,9 +190,10 @@ func dialogSubtree(tree map[string]json.RawMessage) (*Dialog, bool) {
 // forgetDialog drops the accumulated dialog subtree: the host no longer holds a dialog, so the
 // paths it published while one was up are not facts about the printer any more.
 //
-// It is called from a record read and from nowhere else. A telemetry window must not do it — the
-// very window that carries `/dialog/code` would drop it in the same breath, and the light would
-// flicker red-on, red-off a second at a time — which is why this is not part of put.
+// It is called from a record read, and from the telemetry window that publishes the dialog's paths
+// as null — the two ways the machine says it is waiting on nobody. A window about anything else must
+// not do it: the very window that carries `/dialog/code` would drop it in the same breath, and the
+// light would flicker red-on, red-off a second at a time, which is why this is not part of put.
 func (s *State) forgetDialog() {
 	for path := range s.tree {
 		if strings.HasPrefix(path, dialogPathRoot) {

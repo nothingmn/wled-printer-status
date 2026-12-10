@@ -10,6 +10,26 @@ refusal. Name the route and the setting key, never a function or a file.
 A change that has landed but has not been released sits under `Unreleased` at
 the top, and `version:` in `module.yaml` is the newest released heading below it.
 
+## 0.10.3 — 2026-12-10
+
+**A dialog no longer comes back after it clears.** No option is added, no route, no port and no egress
+entry: `module.yaml`'s `sends`, options, ports and egress entries are byte for byte what 0.10.2 shipped.
+What changes in the manifest is its `version:` — so **re-add the module after upgrading**, as after every
+release whose manifest moves.
+
+- **A dialog the machine has answered stays answered.** 0.10.2 made the light follow the dialog within a
+  second, and it followed the machine one moment too far: the module keeps every path the machine ever
+  published, so the paths a dialog was raised with were still there after it closed, and the next thing to
+  arrive — a window delivered late, or the fifteen-second read whose cache had not caught up — put them
+  back. On the operator's own lights on 2026-12-10, measured once a second: the dialog cleared at
+  `15:15:04`, the light was amber at `15:15:05`, and it was the error red again at
+  `15:15:07` with no dialog on the machine, until it settled at `15:15:10`. A clear twenty minutes earlier relapsed for ten seconds the same
+  way. The clear is now dated, and an observation that is not *newer* than the clear cannot raise the
+  dialog again — a replayed window and a read that has not caught up are both older than the instant the
+  machine said it was done, however late they arrive here. A genuinely new dialog is a later observation
+  and raises the light immediately, as before. Nothing an operator configures changes: same store, same
+  schema, same routes.
+
 ## 0.10.2 — 2026-12-10
 
 **A picture that ends leaves both lights on the new colour within about a second, and a dialog reaches them
