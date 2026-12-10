@@ -5356,6 +5356,30 @@ all ten OK), `installed/` with the module directory the host had, the schema-10 
 answered 24 times OK. The way back is two halves — the store put back first, then the release re-staged with
 `module add -approve -settings` and **one** restart.
 
+## 24. What the operator saw on the wall
+
+**On 2026-12-10, after the 0.12.1 install, the operator said of the panel, in his own words: "stop, pause,
+wrong filament all confirmed working".** He was reading the wall, not this document and not the module's pages,
+and a report by eye is what it is; it is also the first reading on hardware of the three statements §23 could
+only prove in tests.
+
+**The paused word held.** §23 left that one unproven on hardware because the machine had left `PAUSED` before
+the release arrived. What he saw is the word standing where the print's name is drawn, not appearing once in a
+rotation — the thing `TestAPausedPanelDrawsTheWordAndHoldsIt` asserted pixel for pixel across two whole turns.
+
+**The stopped word appeared, and that one needed the job record.** The machine publishes a stop in `/job/state`
+and leaves `/state` at `IDLE`, so a panel reading the machine's state alone could not have said `STOPPED`. That
+he saw it is the new reading in `standingState` doing its work on the wall, not only in a test frame.
+
+**The material line fired against a real file and a real spool** — a PETG file with FLEX loaded — where §23 had
+only the decision and the drawing under test: `FLEX LOADED` / `FILE SAYS PETG`.
+
+**One thing he asked about could not be shown from the wall, and it is the stopped word's window.** The machine
+dropped its stopped job record within a couple of minutes, so `STOPPED` sat on the panel only briefly. That
+follows from where the word comes from: it is decided from the job record, and once the record is gone the
+machine is idle and the word goes with it. Anyone who wants to watch it has a short window after a stop, and
+`GET /status` is where to see whether the record is still there.
+
 ## Two facts a reader has to know
 
 - **Installing restarts the core.** `module add` writes the record; a core that is already answering read
