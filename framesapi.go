@@ -51,6 +51,8 @@ import (
 	"image/color"
 	"image/png"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -95,6 +97,19 @@ func (api framesAPI) timeout() time.Duration {
 	}
 
 	return resolveTimeout
+}
+
+// kindOf is the word the routes use for a picture's kind, from its own height: a panel is more than
+// one row and a strip is one.
+//
+// It is read from the pixels this module pushed rather than from a shape that may never have been
+// published, because the picture is the thing that was sent and it knows what it is.
+func kindOf(height int) string {
+	if height > 1 {
+		return snapshotKindPanel
+	}
+
+	return snapshotKindStrip
 }
 
 // frameCache is the encoded-picture cache, and it is honest about what it is: a key made of the
@@ -194,7 +209,29 @@ type imageAnswer struct {
 	Bytes     int    `json:"bytes"`
 	Base64    string `json:"base64"`
 	Cached    bool   `json:"cached"`
+
+	// Source says where this picture came from, and it is said because the two are not the same
+	// claim: `pushed` is the array this module handed the light, and `frame` is a reconstruction
+	// drawn from the frame because nothing was published for that binding.
+	//
+	// The reconstruction is what lied twice on the operator's wall — 16,384 black pixels during a
+	// dialog, and one flat colour while the panel was lit amber — so a caller is told which of the
+	// two it is holding, and the note beside it says the second is an approximation.
+	Source string `json:"source"`
 }
+
+// The two answers imageAnswer.Source may carry.
+const (
+	picturePushed = "pushed"
+	pictureDrawn  = "frame"
+)
+
+// pushedNote is the sentence a reconstructed picture carries. It is not a warning about a fault: it
+// is the fact that this module has published no pixels for that light yet, so the picture beside it
+// is drawn from the frame and not read off what was sent.
+const pushedNote = "This module has not published the pixels it sent to this light, so this picture is drawn " +
+	"from the frame instead: it is an approximation, and the frame it is drawn from can lack a fact — a " +
+	"dialog's words, a moment's colour — that the light itself is showing."
 
 // framesAnswer is the body of GET /frames.
 type framesAnswer struct {
@@ -346,6 +383,40 @@ func (api framesAPI) frameOf(held bindingStatus, set bindings) (frameAnswer, err
 	}
 
 	shape := shapeOf(held.Controller, held.Segment)
+
+	// What the light was actually handed is the truth, and it is served as it was sent. It is asked
+	// first because everything below it is a reconstruction: a picture drawn from the frame cannot
+	// carry a dialog's words or a moment's colour, and this route existed to be trusted from a
+	// chair on the other side of the room.
+	//
+	// Three things take the light out of this module's hands, and while any of them holds there is
+	// nothing true to serve: a pause (the light is off), a word this module did not draw as pixels,
+	// a moment's flat colour, and a preset the controller draws for itself. Those four keep the
+	// pictures below, each of which says what it is.
+	if pushed, known := pushedOf(held.Controller, held.Segment); known && !shape.paused &&
+		shape.word == "" && shape.plain == nil && shape.preset == "" {
+		said.Kind, said.Width, said.Height = kindOf(pushed.height), pushed.width, pushed.height
+
+		var err error
+
+		said.Image, err = api.encode(pushed.pixels, pushed.width, pushed.height,
+			cacheKey(found, held, shape, pushed.width, pushed.height, api.now())+"#"+strconv.FormatUint(pushed.seq, 10))
+		if err != nil {
+			return frameAnswer{}, err
+		}
+
+		said.Image.Source = picturePushed
+
+		if held.Reading.Stale {
+			said.Note = fmt.Sprintf(
+				"The reading behind this picture is %.0f seconds old: the picture is the last one this module "+
+					"pushed, so it is what the light was last handed rather than what the printer is doing now.",
+				held.Reading.AgeSeconds)
+		}
+
+		return said, nil
+	}
+
 	width, height := shape.pixelsOf(frame)
 	if width <= 0 || height <= 0 {
 		return frameAnswer{}, fmt.Errorf(
@@ -363,6 +434,8 @@ func (api framesAPI) frameOf(held bindingStatus, set bindings) (frameAnswer, err
 		return frameAnswer{}, err
 	}
 
+	said.Image.Source = pictureDrawn
+
 	// A preset the light is running is the one picture this module cannot reconstruct: the light draws
 	// it and this firmware cannot be read back. So the frame stands and the sentence says what is
 	// actually there, which is the honest half of a thumbnail rather than a picture of something else.
@@ -377,6 +450,13 @@ func (api framesAPI) frameOf(held bindingStatus, set bindings) (frameAnswer, err
 		said.Note = fmt.Sprintf(
 			"The reading behind this picture is %.0f seconds old, so this is what the light would show once it "+
 				"answers: it cannot be asked what it is showing now.", held.Reading.AgeSeconds)
+	}
+
+	if said.Image.Source == pictureDrawn {
+		// The provenance is said whatever else the frame has to say: the age of the reading and the
+		// fact that this picture is drawn from the frame rather than read off the light are two
+		// different facts, and a person checking a panel remotely needs both.
+		said.Note = strings.TrimSpace(said.Note + " " + pushedNote)
 	}
 
 	return said, nil

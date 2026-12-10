@@ -42,7 +42,7 @@
 	import { onMount } from 'svelte';
 
 	import { moduleApi, type BuildFacts, type Frame } from './api';
-	import { ageText, cssColour, describe, lengthText, lightName, segmentText } from './format';
+	import { ageText, cssColour, describe, lengthText, lightName, liveLine, segmentText } from './format';
 	import { heldHost } from './host';
 	import LightLink from './light-link.svelte';
 	import { lightTitle, lights, loadCalledNames, loadLights } from './lights.svelte';
@@ -555,7 +555,11 @@
 						{t('diagnostics.tile_printer')}
 					</p>
 					<p class="font-data text-sm font-medium">
-						{frame.printer.state_known ? frame.printer.state : t('diagnostics.state_unknown')}
+						<!-- The same one live line the Overview prints, from the same builder: the state,
+						     then each fact the module truthfully knows. A frame with no line falls back
+						     to the bare state word, and to the screen's word for an unknown one. -->
+						{liveLine(frame) ||
+							(frame.printer.state_known ? frame.printer.state : t('diagnostics.state_unknown'))}
 					</p>
 					<p class="font-ui text-xs text-wled-text-quiet">
 						<PrinterLink id={frame.printer.id} name={printerOf(frame)} cls={NAME_LINK} />

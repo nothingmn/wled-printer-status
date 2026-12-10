@@ -1350,10 +1350,59 @@ func (w *writer) paint(ctx context.Context, frame render.Frame) error {
 	geometry := w.panelOf()
 
 	if w.segment != nil {
-		return w.paintBorrowed(ctx, frame, geometry)
+		if err := w.paintBorrowed(ctx, frame, geometry); err != nil {
+			return err
+		}
+
+		w.recordPushed(frame, geometry)
+
+		return nil
 	}
 
-	return w.light.SetSegments(ctx, segmentsFor(frame, geometry))
+	if err := w.light.SetSegments(ctx, segmentsFor(frame, geometry)); err != nil {
+		return err
+	}
+
+	w.recordPushed(frame, geometry)
+
+	return nil
+}
+
+// recordPushed publishes the picture a body write put on the wall, so that GET /frames serves what
+// the light was actually handed instead of reconstructing it from a frame.
+//
+// It is published only after the write landed, and only what the write was made from: a picture this
+// module failed to send is not what is on the wall.
+func (w *writer) recordPushed(frame render.Frame, geometry panel) {
+	width, height := geometry.width, geometry.height
+	if !geometry.matrix() {
+		width, height = frame.Total, 1
+	}
+
+	pixels, ok := plainPixels(frame, width, height)
+	if !ok {
+		return
+	}
+
+	w.publishPixels(pixels, width, height)
+}
+
+// publishPixels records one array as what this binding's light was last handed.
+func (w *writer) publishPixels(pixels []wled.RGB, width, height int) {
+	held := make([]wled.RGB, len(pixels))
+	copy(held, pixels)
+
+	segment := -1
+	if w.segment != nil {
+		segment = *w.segment
+	}
+
+	publishPushed(w.where, segment, pushedPicture{
+		pixels: held,
+		width:  width,
+		height: height,
+		at:     w.now(),
+	})
 }
 
 // drawablePanel reports whether a frame should be drawn as a composed picture: a panel, a layout
@@ -2642,6 +2691,13 @@ type frameView struct {
 	// tense: a frame that is stale or disconnected carries none of it, which is the same rule
 	// Percent keeps by going to -1.
 	Panel *panelFactsView `json:"panel,omitempty"`
+	// Line is the Overview's one live line: the state, then each of the facts this module
+	// truthfully knows, in a fixed order, with a clause dropped rather than shown empty.
+	//
+	// It travels on the frame so that the screen has one answer and not a second opinion: the
+	// builder is render.Frame.LiveLine, tested as a pure function, and both the Overview and
+	// Diagnostics print what it built. Empty when the state itself is unknown.
+	Line string `json:"line,omitempty"`
 }
 
 // panelFactsView is render.PanelFacts as a caller of the route reads it, and as the thumbnail route
@@ -2761,6 +2817,7 @@ func viewOf(snapshot printer.Snapshot, frame render.Frame) view {
 			Name:    frame.Name,
 			Reason:  string(frame.Reason),
 			Panel:   panelFactsViewOf(frame.Panel),
+			Line:    frame.LiveLine(snapshot.State.Value),
 		},
 	}
 }

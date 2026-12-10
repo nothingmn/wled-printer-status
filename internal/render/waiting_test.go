@@ -131,11 +131,13 @@ func TestTheFilesMaterialIsReadOutOfTheSlicersOwnParts(t *testing.T) {
 	}
 
 	// A printer that has said nothing about what is loaded cannot be compared with anything, and
-	// the panel must not invent a side of the comparison.
+	// the panel must not invent a side of the comparison. 0.11.0 said nothing at all here; 0.12.0
+	// says the one thing that is true — there is no spool in the head — because that is the case
+	// the operator hit and asked for (render/nofilament_test.go carries it).
 	silent := waitingFrame("", 177.3, 240, waitingFile)
 	silent.Panel.Nozzle = Degrees{}
-	if lines, ok := silent.Waiting(); ok {
-		t.Fatalf("a printer that reported no material and no heater said %q", lines)
+	if lines, ok := silent.Waiting(); !ok || !slices.Equal(lines, []string{"NO FILAMENT", "LOAD IT TO START"}) {
+		t.Fatalf("a printer that reported no material said %q, %v; want the no-filament pair", lines, ok)
 	}
 }
 

@@ -10,6 +10,35 @@ refusal. Name the route and the setting key, never a function or a file.
 A change that has landed but has not been released sits under `Unreleased` at
 the top, and `version:` in `module.yaml` is the newest released heading below it.
 
+## 0.12.0 — 2026-12-10
+
+**As much as the module truthfully knows, while it knows it.** No option is added, no route, no port and
+no egress entry: `module.yaml`'s `sends`, options, ports and egress entries are byte for byte what 0.11.0
+shipped, and the store schema is unchanged. What changes in the manifest is its `version:` — so **re-add
+the module after upgrading**, as after every release whose manifest moves.
+
+- **The Overview carries one live line per light.** Under the printer's name it now reads the machine's
+  state followed by each fact the module truthfully knows, in a fixed order:
+  `BUSY · nozzle 240/240 °C · bed 23/0 °C · no filament loaded`. A temperature is `current/target` in whole
+  degrees; a value the printer has not reported drops its clause rather than printing a dash or a zero. It
+  is built once, by the module, and arrives with the row's other facts — the screen does not fetch anything
+  more for it — and the Diagnostics screen prints the same line (`frame.line` on `GET /status` and
+  `GET /frames`).
+- **The panel says `NO FILAMENT` when a busy machine has no spool.** A printer that has taken a job and
+  reports no material in head 0 says `NO FILAMENT`, and `LOAD IT TO START` under it when a job is waiting.
+  This is the state the operator hit: `BUSY`, no `/job/progress` path at all — the `progress-unknown` frame
+  0.11.0 deliberately left alone — no material, nozzle at its target. The precedence is unchanged: a dialog
+  wins, then a material mismatch, then this, then heating, then the ordinary picture.
+- **Nothing is said about filament on a machine that cannot know it.** A printer reports a spool only while
+  a job runs, so an idle, finished or unreachable machine reports none whatever is in the head. Both the
+  line and the panel stay silent about filament there.
+- **`GET /frames` reports the picture that was actually pushed.** The route serves the pixels this module
+  handed the light, so a thumbnail can no longer disagree with the panel during a dialog, a word or a moment
+  — the two times it did are the reason for the change (16,384 black pixels while a dialog was up, and one
+  flat colour while the panel was lit amber). Each picture says where it came from: `pushed` for the array
+  that was sent, `frame` for a reconstruction — which is now labelled as an approximation and carries the
+  sentence saying so, instead of passing itself off as what is on the wall.
+
 ## 0.11.0 — 2026-12-10
 
 **The panel says what the printer is waiting for while it waits.** No option is added, no route, no port

@@ -39,7 +39,7 @@
 		type Printer,
 		type TimezoneAnswer,
 	} from './api';
-	import { ageText, describe, lengthText, lightName, segmentText } from './format';
+	import { ageText, describe, lengthText, lightName, liveLine, segmentText } from './format';
 	import { heldHost } from './host';
 	import {
 		addressOf,
@@ -561,7 +561,13 @@ import PrinterLink from './printer-link.svelte';
 								<span class="font-normal text-wled-text-quiet">· {segmentOf(frame)}</span>
 							</div>
 							<div class="text-xs text-wled-text-quiet">
-								{#if frame.printer.state_known}
+								<!-- One live line: the state and as much as the module truthfully knows,
+								     built on the server and dropped clause by clause when a value is
+								     missing. It replaces the bare state word rather than sitting beside
+								     it, and it is the same line Diagnostics prints. -->
+								{#if liveLine(frame)}
+									{liveLine(frame)}
+								{:else if frame.printer.state_known}
 									{frame.printer.state}
 								{:else}
 									{t('overview.state_unknown')}

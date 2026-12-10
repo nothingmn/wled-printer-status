@@ -267,6 +267,15 @@ export interface FrameDecision {
   name: string;
   /** The rule that decided the frame. */
   reason: string;
+  /**
+   * The Overview's one live line: the machine's state, then each fact this module truthfully knows,
+   * in a fixed order — `BUSY · nozzle 240/240 °C · bed 23/0 °C · no filament loaded` — with a clause
+   * dropped rather than shown empty. Empty when the state itself is unknown.
+   *
+   * It is built by the module, not here: one builder, tested as a pure function, so that the
+   * Overview, Diagnostics and a log line cannot spell the same facts three ways.
+   */
+  line?: string;
 }
 
 /** How old the newest fact about the printer is, at the moment the frame was drawn. */

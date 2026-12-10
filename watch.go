@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nothingmn/wled-printer-status/internal/matrix"
 	"github.com/nothingmn/wled-printer-status/internal/printer"
 	"github.com/nothingmn/wled-printer-status/internal/render"
 	"github.com/nothingmn/wled-printer-status/internal/wled"
@@ -425,6 +426,11 @@ func forgetBindings() {
 	defer bindingShapeMu.Unlock()
 
 	bindingShapes = nil
+
+	pushedMu.Lock()
+	defer pushedMu.Unlock()
+
+	pushedBy = nil
 }
 
 // bindingShape is what one binding draws on: the light's own matrix, and the run of it a borrowed
@@ -566,6 +572,111 @@ func shapeOf(controller string, segment int) bindingShape {
 	defer bindingShapeMu.Unlock()
 
 	return bindingShapes[shapeKey(controller, segment)]
+}
+
+// pushedPicture is the picture this module actually handed one light: the pixels it sent, the
+// geometry it sent them for, and when it last did.
+//
+// # Why the pixels and not the frame
+//
+// GET /frames used to reconstruct the picture from the frame, and it lied twice on the operator's own
+// wall: during a dialog it drew 16,384 black pixels, because the frame it rebuilt carried no dialog
+// and a composed picture of a dialog frame with no words is the background everywhere; and on another
+// evening it drew the whole panel in one colour while the panel was lit amber. Both are the same
+// defect — a second renderer, given a frame that had lost a fact the first one had.
+//
+// So the writer publishes the array it pushed, and the route serves those bytes and nothing else. A
+// reconstruction that is right most of the time is a route that cannot be trusted to check a panel
+// remotely, which is the only thing it is for.
+type pushedPicture struct {
+	pixels []wled.RGB
+	width  int
+	height int
+	at     time.Time
+
+	// seq numbers the pushes, so that the route's encoded-picture cache can tell one picture from
+	// another even when two of them happen to be equal: a cache key made of the pixels would be a
+	// hash of 16,384 colours on every request, and this is one integer.
+	seq uint64
+}
+
+// The pictures each binding was last handed, beside the shapes above and published for the same
+// reason: only the writer knows what it sent.
+//
+//nolint:gochecknoglobals // the one thing GET /frames reads out of the watch.
+var (
+	pushedMu  sync.Mutex
+	pushedBy  map[string]pushedPicture
+	pushedSeq uint64
+)
+
+// publishPushed records the picture one light was handed, as its writer sent it.
+func publishPushed(controller string, segment int, picture pushedPicture) {
+	pushedMu.Lock()
+	defer pushedMu.Unlock()
+
+	if pushedBy == nil {
+		pushedBy = make(map[string]pushedPicture, 1)
+	}
+
+	pushedSeq++
+	picture.seq = pushedSeq
+	pushedBy[shapeKey(controller, segment)] = picture
+}
+
+// pushedOf is the picture one light was last handed, and whether this module has handed it one at
+// all. A binding that has never pushed publishes nothing, and the route says it cannot know rather
+// than drawing a blank that looks like an answer.
+func pushedOf(controller string, segment int) (pushedPicture, bool) {
+	pushedMu.Lock()
+	defer pushedMu.Unlock()
+
+	picture, held := pushedBy[shapeKey(controller, segment)]
+
+	return picture, held
+}
+
+// plainPixels is the picture a light's own segment bodies describe, as pixels: the panel's raster,
+// or a strip's fill — the frame's colour across the LEDs the job has completed and the unfilled
+// colour past them.
+//
+// It is the one array a body write can be said to have put on the wall, and it is computed here, once,
+// so that the array the writer publishes and the array the route serves cannot drift apart. A body is
+// not a pixel: the controller draws it. This is what it draws.
+func plainPixels(frame render.Frame, width, height int) ([]wled.RGB, bool) {
+	if width <= 0 || height <= 0 {
+		return nil, false
+	}
+
+	if height > 1 {
+		pixels, err := matrix.Raster(frame, matrix.Geometry{Width: width, Height: height})
+		if err != nil {
+			return nil, false
+		}
+
+		return pixels, true
+	}
+
+	pixels := make([]wled.RGB, width)
+
+	lit := frame.Lit
+	if lit <= 0 || lit > width {
+		// Nothing completed, or a frame whose fill is the whole range: the run is one colour,
+		// which is what render.Frame's own rule says and what the strip body writes.
+		lit = width
+	}
+
+	for index := range pixels {
+		if index < lit {
+			pixels[index] = frame.Colour
+
+			continue
+		}
+
+		pixels[index] = frame.Unfilled()
+	}
+
+	return pixels, true
 }
 
 // stateStarts is the moment each binding's light began showing one state, and nothing for a state

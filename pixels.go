@@ -261,12 +261,22 @@ func (w *writer) closePixels() {
 // A failed push is returned rather than retried here: the caller owns the retry, the log line
 // and the hold, and a second retry path inside this one would be two answers to one question.
 func (w *writer) pushWord(frame []wled.RGB) error {
-	push, err := w.pixelSender(w.paintPanel())
+	geometry := w.paintPanel()
+
+	push, err := w.pixelSender(geometry)
 	if err != nil {
 		return err
 	}
 
-	return push.Send(frame)
+	if err := push.Send(frame); err != nil {
+		return err
+	}
+
+	// The array that reached the controller, published for GET /frames: it is the picture on the
+	// wall, and no reconstruction from a frame can say better than this what that is.
+	w.publishPixels(frame, geometry.width, geometry.height)
+
+	return nil
 }
 
 // republish pushes the picture a hold is already showing again.

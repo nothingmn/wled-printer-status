@@ -7,6 +7,8 @@
 // second answer to whether a light has room.
 import type { Translate } from '@prusa/connect-ui/i18n';
 
+import type { Frame } from './api';
+
 /**
  * A controller's name on these routes: its address without the scheme and without a
  * trailing slash, lowercased. It is the one the module computes for a binding's
@@ -43,6 +45,16 @@ export const ageText = (t: Translate, instant: string | undefined, nowMs: number
 
 	return t('common.days_ago', { count: Math.round(hours / 24) });
 };
+
+/**
+ * The one live line a frame carries: the machine's state, then the facts it truthfully knows.
+ *
+ * The module builds it (render.Frame.LiveLine) and both screens print what it built, so the
+ * Overview and Diagnostics cannot disagree about a temperature, and neither adds a fetch: the line
+ * arrives on the same poll as the rest of the row. A frame whose state is unknown has no line, and
+ * the screens fall back to their own word for "unknown".
+ */
+export const liveLine = (frame: Frame): string => frame.frame.line ?? '';
 
 /** A pause's length in words: "forever", "3 days", "45 min". */
 export const lengthText = (t: Translate, seconds: number | undefined, forever: boolean): string => {

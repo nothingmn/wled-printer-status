@@ -152,8 +152,14 @@ func TestAMatchingSpoolKeepsThePictureItHad(t *testing.T) {
 		t.Fatalf("a PETG spool on a PETG file, at temperature, still said %q", lines)
 	}
 
+	// The spool stays on the quiet frame, and that is 0.12.0's doing: a frame whose facts are all
+	// empty reports no material at all, and a busy machine reporting no material now says
+	// NO FILAMENT (render/nofilament_test.go). The rule this line guards is still the same one —
+	// with the spool in the head and the heater at its target, the panel draws the picture it always
+	// drew — so the material is kept and only the readings around it are dropped.
 	quiet := frame
 	quiet.Panel = render.NoPanelFacts()
+	quiet.Panel.Material = "PETG"
 
 	if !slices.Equal(drawWith(t, defaultLayout(), frame), drawWith(t, defaultLayout(), quiet)) {
 		t.Fatal("a matching spool drew a different picture from the one the layout draws without its facts")

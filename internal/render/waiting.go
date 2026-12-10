@@ -76,6 +76,13 @@ const (
 	waitingFilePrefix   = "FILE SAYS "
 	waitingHeatingTo    = "HEATING TO "
 	waitingForPrefix    = "FOR "
+
+	// The two lines of the case the operator hit: a machine that has taken a job and reports no
+	// spool at all. The first is the fact; the second says what the person standing there does
+	// about it, and it is drawn only when the frame names a job — a busy machine with nothing on
+	// the bed is not waiting for filament to start anything.
+	waitingNoFilament = "NO FILAMENT"
+	waitingLoadIt     = "LOAD IT TO START"
 )
 
 // waitingMaterials is the finite list of materials this build will name from a file name: the
@@ -105,7 +112,13 @@ var waitingCompositeSuffixes = []string{"-CF", "CF"}
 // picture. A dialog never reaches here at all — Decide answers `ReasonDialog` before it sets a
 // progress reason, and the panel draws the dialog's own words first.
 func (f Frame) Waiting() ([]string, bool) {
-	if f.Reason != ReasonStarting {
+	// Two reasons answer here, and they are the same fact twice: a live job the light may not fill.
+	// `starting` is a job whose progress this build can present and whose fill has not reached an
+	// LED; `progress-unknown` is a job whose progress it cannot present at all — the frame where the
+	// machine reports BUSY and no `/job/progress` path exists. The operator's own filament change
+	// was the second of those, and 0.11.0 deliberately left it alone, so the panel said a file name
+	// and nothing about the empty head in front of him.
+	if f.Reason != ReasonStarting && f.Reason != ReasonProgressUnknown {
 		return nil, false
 	}
 
@@ -114,6 +127,22 @@ func (f Frame) Waiting() ([]string, bool) {
 
 	if loadedOK && declaredOK && materialBase(loaded) != materialBase(declared) {
 		return waitingWithinBudget([]string{loaded + waitingLoadedSuffix, waitingFilePrefix + declared})
+	}
+
+	// No filament, before heating: a machine with an empty head is not heating towards a print it
+	// cannot start, and the temperature it is holding is not the thing to tell a person about.
+	// "Reports no material" is the machine's own silence — not a material this build does not know —
+	// because a spool of something unlisted in the head is still a spool.
+	if strings.TrimSpace(f.Panel.Material) == "" {
+		said := []string{waitingNoFilament}
+
+		if strings.TrimSpace(f.Name) != "" {
+			said = append(said, waitingLoadIt)
+		}
+
+		if lines, ok := waitingWithinBudget(said); ok {
+			return lines, true
+		}
 	}
 
 	// Heating, when the machine has said both numbers and the nozzle is still climbing.
