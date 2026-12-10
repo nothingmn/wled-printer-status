@@ -4832,6 +4832,281 @@ binary and the bundle the host ran, the schema-10 store as `store/config.json`
 `wled-settings-41c9f1a.json` (`67708f23…`, 157 B) and `ROLLBACK-0.10.3-41c9f1a.md`. Its `SHA256SUMS` lists
 24 entries and `sha256sum -c SHA256SUMS` answered 24 times OK. The way back is two halves — the store put
 back first, then the release re-staged with `module add -approve -settings` and **one** restart.
+## 22. `0.12.0`: as much as the module truthfully knows, while it knows it
+
+**The release exists to meet one sentence of the operator's: a light and a screen should show as much as they
+truthfully know during the in-between stages, rather than nothing or something stale.** It is three changes and
+none of them adds a setting, a route, a port or an egress entry.
+
+**One live line on the Overview.** Under the printer's name the row now reads the machine's state and then each
+fact the module actually knows, in a fixed order, built by one function on the server:
+
+| measured now | the line |
+|---|---|
+| `BUSY`, no spool reported, nozzle 239.9 → 240, bed 24.2 → 0 | `BUSY · nozzle 240/240 °C · bed 24/0 °C · no filament loaded` |
+| the same machine with `PETG` in head 0 | `BUSY · nozzle 240/240 °C · bed 24/0 °C` |
+| a printer whose bed it has not reported | `BUSY · nozzle 240/240 °C` |
+| an idle machine, which reports no spool because it reports none unless a job runs | `IDLE` — nothing about filament |
+
+A temperature is `current/target` in whole degrees, one spelling; a value the printer has not reported drops its
+clause rather than printing a dash or a zero; and `no filament loaded` is said only while the machine is `BUSY` or
+`PRINTING`, because that is the only time the printer would have reported a spool. The line travels as `frame.line`
+on `GET /status` and `GET /frames`, so it updates on the row's own poll and costs no request of its own, and both
+the Overview and Diagnostics print what the module built instead of each spelling the facts its own way.
+
+**The panel says `NO FILAMENT`.** A machine that has taken a job and reports no material in head 0 says
+`NO FILAMENT`, and `LOAD IT TO START` under it when a job is waiting:
+
+| case, in this order | the two lines |
+|---|---|
+| a dialog is open | the dialog's own words (unchanged) |
+| a spool this build can name against a file that names another | `FLEX LOADED` / `FILE SAYS PETG` |
+| no material reported at all, and a job on the bed | `NO FILAMENT` / `LOAD IT TO START` |
+| otherwise, the nozzle below its target | `HEATING TO 240` / `FOR FLEX` |
+| otherwise | today's picture, unchanged |
+
+The state that produced it is the one the operator hit: `BUSY`, **no `/job/progress` path at all**, no material,
+nozzle at target — the `progress-unknown` frame 0.11.0 deliberately left alone. It answers there as well as on the
+`starting` frame, and an idle or finished machine says nothing about filament at all.
+
+**`GET /frames` reports the picture that was actually pushed.** It had lied twice on this panel: 16,384 black
+pixels while a dialog was up, and one flat colour while the panel was lit amber. Both had one cause — the route
+reconstructed the picture from a frame that had lost a fact the painter still had — so it no longer reconstructs
+anything it can read off the write. The writer publishes the array it hands the light, on the pixel path and on the
+segment-body path, and the route serves those bytes: `image.source` is `pushed` for that, and `frame` for the
+reconstruction a binding that has published nothing still gets, which now carries a sentence saying it is an
+approximation rather than passing itself off as what is on the wall. The route's shape is otherwise unchanged.
+
+**Both halves moved together, and no tag exists.**
+
+```console
+$ grep -n '^version:' module.yaml
+17:version: 0.12.0
+$ grep -n 'release = extension.Version' main.go
+129:	release = extension.Version("0.12.0")
+$ git tag --list 'v0.12*'
+                                           # v0.12.0 is untagged, as v0.10.1 to v0.11.0 are
+$ git diff b82ea40..4e93d67 -- module.yaml | grep '^[+-][^+-]'
+-version: 0.11.0
++version: 0.12.0
+$ git diff --stat b82ea40..4e93d67 | tail -1
+ 19 files changed, 1180 insertions(+), 45 deletions(-)
+```
+
+**`module.yaml`'s only changed line is its version**, so `sends`, the five options, the ports and the five egress
+entries are byte for byte what `0.11.0` shipped, `openapi.json` is untouched, and the store schema is unchanged at
+10.
+
+**The gates, on the committed commit.** Go in `golang:1.26.11` as uid `1000`, with the tree and the SDK checkout
+mounted and `.core` recreated as the relative symlink `../prusa-connect` the manifest's `replace` names:
+
+```console
+$ gofmt -l .                      # printed nothing
+$ go build ./...                  BUILD_OK
+$ go vet ./...                    VET_OK
+$ go test ./... -count=1
+ok  github.com/nothingmn/wled-printer-status                   8.643s
+ok  github.com/nothingmn/wled-printer-status/internal/ddp      0.007s
+ok  github.com/nothingmn/wled-printer-status/internal/matrix   0.004s
+ok  github.com/nothingmn/wled-printer-status/internal/printer  0.005s
+ok  github.com/nothingmn/wled-printer-status/internal/render   0.006s
+ok  github.com/nothingmn/wled-printer-status/internal/text     0.003s
+ok  github.com/nothingmn/wled-printer-status/internal/wled     0.252s
+$ CGO_ENABLED=1 go test -race ./...
+ok  … all seven packages, 1.0 to 10.0 s each
+```
+
+The UI half in `node:22-bookworm`, as uid `1000`, with `pnpm@11.3.0` on a store under `/tmp`:
+
+```console
+$ pnpm install --frozen-lockfile --store-dir /tmp/pnpm-store && pnpm run check && pnpm run build
+svelte-check found 0 errors and 0 warnings
+vite v8.3.4 building client environment for production...
+dist/ui/index.js  305.41 kB │ gzip: 59.00 kB
+✓ built in 711ms
+```
+
+The catalogue is still flat — one `key: "sentence"` per line, 628 keys, no nested object — which is the shape the
+host's `t()` reads.
+
+**The tests this release is judged by.**
+
+```console
+$ go test ./internal/render -run 'LiveLine|NoFilament|PanelSays|PanelStays|MismatchOutranks|HeatingIsNot' -v
+--- PASS: TestTheLiveLineSaysEveryClauseItKnows
+--- PASS: TestTheLiveLineDropsAClauseItDoesNotKnow
+--- PASS: TestTheLiveLineSaysNothingAboutFilamentWhenItCannotKnow
+--- PASS: TestTheLiveLineIsTheLineTheOperatorAskedFor
+--- PASS: TestTheLiveLineNeedsAState
+--- PASS: TestThePanelSaysNoFilamentOnABusyMachine
+--- PASS: TestThePanelSaysOnlyTheFactWhenNoJobIsWaiting
+--- PASS: TestThePanelStaysQuietAboutFilamentOnAnIdleMachine
+--- PASS: TestAMismatchOutranksNoFilament
+--- PASS: TestHeatingIsNotSaidOverAnEmptyHead
+$ go test . -run 'ThePictureIsTheOneTheWriterPushed|APictureThatWasNeverPushed|APictureThatCannotBeDrawn' -v
+--- PASS: TestThePictureIsTheOneTheWriterPushed
+--- PASS: TestAPictureThatWasNeverPushedIsLabelled
+--- PASS: TestAPictureThatCannotBeDrawnIsSaidNotBlanked
+```
+
+`TestTheLiveLineSaysEveryClauseItKnows` and `TestTheLiveLineDropsAClauseItDoesNotKnow` are the line as a pure
+function: every clause when the values are known, and each clause dropped — not blanked, not zeroed — when its
+value is missing. `TestTheLiveLineSaysNothingAboutFilamentWhenItCannotKnow` is the trap: an empty `material` on an
+`IDLE`, `FINISHED`, `STOPPED` or unreachable machine is silence, and only `BUSY` and `PRINTING` earn the sentence.
+`TestTheLiveLineIsTheLineTheOperatorAskedFor` pins today's measured numbers to the exact string.
+`TestThePictureIsTheOneTheWriterPushed` publishes an array no renderer would draw — a diagonal across a panel —
+and reads it back out of the route pixel for pixel, so a route that recomposed the picture fails it.
+
+Two 0.11.0 assertions moved with the behaviour and are named here rather than quietly edited:
+`TestAMatchingSpoolKeepsThePictureItHad` keeps the spool on its comparison frame and drops only the readings
+around it, because a frame with no facts at all is now a `NO FILAMENT` frame; and the "a printer that reported no
+material and no heater said nothing" line in `TestTheFilesMaterialIsReadOutOfTheSlicersOwnParts` now expects the
+no-filament pair, which is the case this release exists for.
+
+**The release is ten files and `checksums.txt`, every one of them out of commit `4e93d67`:**
+
+| file | bytes | sha256 |
+|---|---|---|
+| `CHANGELOG.md` | 98,539 | `8b3d2508b6b15cc257129a19bedd420857cdc34fa177eb05e07f1ce0978c9785` |
+| `LICENSE` | 1,069 | `5922decdb71cc6bd930fe689cb1e2d55fd8b7d9ceb198245ce67d9eec4474c8e` |
+| `module.yaml` | 16,842 | `f21c107335512e8746765c4c196c1abd435f7e17f4e585e996b645fe050f2608` |
+| `README.md` | 67,608 | `e669cbef05385ba735641bf70c3ee1b03af2d5adf8b12d899fa9aebf218a28cf` |
+| `ui/index.js` | 305,418 | `ca7b5f4b01b15ef862d154e0bf46d7615be85b69fcc90866c659610247ac4dee` |
+| `ui/locales/en.json` | 57,608 | `19924148a6f00bd6ecf5689ae62eccaf788e09858c93150816bc5d2fdf9c8e96` |
+| `wled-printer-status_darwin_arm64` | 11,693,346 | `9001a94c67fd8f31181edea6a44b45dfcda76b8eec6922c5ea78098f4a0e720f` |
+| `wled-printer-status_linux_amd64` | 12,216,698 | `10bcf2915b054f35cba4eb2d13fabd985c4a97fc0f18c378f3fa65663291ad5b` |
+| `wled-printer-status_linux_arm64` | 11,345,086 | `97d1ecbf352716ac080b5feb4dcb683dc918709bfd546e28bbf5bb247d6cc3e8` |
+| `wled-printer-status_windows_amd64.exe` | 12,398,080 | `6a2e1984711ba518730e307c794e70d811bb4a4336e89a8e5448c3e09a809557` |
+
+**The browser half changed this release** — `ui/src/overview.svelte`, `ui/src/diagnostics.svelte`,
+`ui/src/format.ts` and `ui/src/api.ts` all moved — so the release carries a bundle built in the same act, and its
+digest is the installed one rather than 0.11.0's `800e3992…`:
+
+```console
+$ docker exec prusa_connect sh -c 'cd /config/config.d && sha256sum wled-release-4e93d67/ui/index.js modules/wled-printer-status/bundle/ui/index.js'
+ca7b5f4b01b15ef862d154e0bf46d7615be85b69fcc90866c659610247ac4dee  wled-release-4e93d67/ui/index.js
+ca7b5f4b01b15ef862d154e0bf46d7615be85b69fcc90866c659610247ac4dee  modules/wled-printer-status/bundle/ui/index.js
+```
+
+```console
+$ docker exec -u 10001 prusa_connect sh -c 'cd /config/config.d/wled-release-4e93d67 && id -u && sha256sum -c checksums.txt; echo EXIT=$?'
+10001
+CHANGELOG.md: OK
+LICENSE: OK
+module.yaml: OK
+README.md: OK
+ui/index.js: OK
+ui/locales/en.json: OK
+wled-printer-status_darwin_arm64: OK
+wled-printer-status_linux_amd64: OK
+wled-printer-status_linux_arm64: OK
+wled-printer-status_windows_amd64.exe: OK
+EXIT=0
+```
+
+The ten files are owned `10001:10001` on the volume. The config volume is root-owned on the host, so the staging
+copy is chowned from a throwaway root container over the volume and the verification is run **as 10001** from
+inside the module's own container, which is the identity the host installs it as.
+
+**Installed with `-settings`, one restart.** The settings document is
+`/config/config.d/wled-settings-4e93d67.json`, 157 B, `67708f23…`, a copy of the document every release since
+`0.10.1` was approved with: the five options did not change, so this is not a new approval.
+
+```console
+$ docker exec prusa_connect /prusa_connect module add \
+    github.com/nothingmn/wled-printer-status@0.12.0 \
+    -from /config/config.d/wled-release-4e93d67 \
+    -approve -settings /config/config.d/wled-settings-4e93d67.json
+installed com.github.aux.nothingmn.wled-printer-status/wled-printer-status as sink:wled-printer-status
+  files       config/config.d/modules/wled-printer-status
+  namespace   com.github.aux.nothingmn.wled-printer-status
+  checksums   10 files verified against checksums.txt
+  setting     light1_address … light5_address   (the five settings, unchanged from 0.11.0)
+  connects to the host in the setting light1_address port 80,4048 from the process: …
+  granted     org:local#viewer@sink:wled-printer-status for observe. The viewer role also carries view_resource, read_storage
+  may check   whether a person may configure_resource (checks)
+  may check   whether a person may operate_resource (checks)
+  memory      32 MiB, set by the author (memory_mib)
+  enabled     yes
+MODULE_ADD_EXIT=0
+```
+
+**Exactly one `docker restart prusa_connect`**, and the module was serving `0.12.0` under a second later:
+
+```console
+$ docker inspect -f 'StartedAt={{.State.StartedAt}} RestartCount={{.RestartCount}} Health={{.State.Health.Status}}' prusa_connect
+StartedAt=2026-12-10T23:01:59.078381138Z RestartCount=0 Health=healthy
+$ docker logs prusa_connect --since 3m | grep 'wled-printer-status 0.12.0 is serving'
+time=2026-12-10T23:01:59.789Z level=INFO msg="wled-printer-status 0.12.0 is serving on stdio as pid 24" kind=sink resource=wled-printer-status instance=sink:wled-printer-status module_stderr=true
+```
+
+### The proofs, each with its answer
+
+| read | answer |
+|---|---|
+| `GET …/status` | `lines` on both bindings, `reason` `progress-unknown`, `last_send.ok: true` on both, `Hermes MK4` `connected: true` |
+| the line it renders | `BUSY · nozzle 240/240 °C · bed 24/0 °C · no filament loaded` — from `nozzle_now` 239.9, `nozzle_target` 240, `bed_now` 24.2, `bed_target` 0, no material |
+| `GET /api/v1/readiness` | `ready: true`, `serving 7 declared 7`, `blocked: []` |
+| the store | `c80b42384b37a230ff56a2e06971cf623e25af2f9c21ea9c8a465356872a8979`, 2,259 B — unchanged from before the install |
+| the module's errors | `docker logs prusa_connect --since 5m \| grep level=ERROR \| wc -l` → `0` |
+| memory | `VmRSS` 16,236 kB and `VmHWM` 16,700 kB — 15.9 and 16.3 MiB against the 32 MiB cap |
+| the served bundle | `GET …/ui/ui/index.js` → HTTP 200, 305,418 bytes, digest `ca7b5f4b…` |
+
+### `GET /frames` now, and whether it matches
+
+```console
+$ curl -s …/frames
+10.0.0.136  panel 256x64 source=pushed bytes=424
+10.0.0.253  strip  48x1  source=pushed bytes=88
+```
+
+The panel's picture decodes to 16,384 pixels in **two colours**: the black background and the frame's own amber
+`210,165,0`, in 154 pixels occupying **65 columns by 7 rows, centred** (x 95-159, y 27-33) — eleven glyph cells at
+scale one, which is exactly the 65 columns `NO FILAMENT` is: 11 x 5 columns plus 10 of gap. **So the picture
+carries text, and that text is `NO FILAMENT`** — the panel on the wall is saying it, from the `progress-unknown`
+frame this release adds the case for, once a second over DDP. Only one line, and that is the rule: `LOAD IT TO
+START` is drawn when a job is waiting by name, and this frame has no name. The panel's own segment on `10.0.0.253`
+reports `[210,165,0]` for its 24 LEDs and the strip on `10.0.0.136` the same amber across all 256, so the picture
+agrees with both lights. What the route no longer does is draw a second picture from the frame — the
+reconstruction that produced 16,384 black pixels under a dialog and one flat colour under an amber panel — and
+`source: pushed` is the statement that this is the array that was sent.
+
+### The two minutes, and what the lights did
+
+**The printer has been sitting in the same state all evening** — `BUSY`, no `/job/progress` path, no material,
+nozzle at its 240 target — so the samples below are that one picture, once a second for two minutes, on both
+bindings:
+
+```console
+$ python3 /tmp/sample2.py
+16:02:36 10.0.0.136  ('BUSY','progress-unknown',-1,None,240.1,240,24.3,0,'BUSY · nozzle 240/240 °C · bed 24/0 °C · no filament loaded',(210,165,0))  light=(True,[[0,[210,165,0],256,True]])
+16:02:36 10.0.0.253  (…same…)  light=(True,[[0,[255,255,255],4,True],…,[2,[210,165,0],24,True],…])
+16:04:35 10.0.0.136  (…same…)  16:04:35 10.0.0.253  (…same…)
+---- transitions ----
+10.0.0.136 samples 108  distinct (state, reason, percent, material, line): 1
+10.0.0.253 samples 108  distinct (state, reason, percent, material, line): 1
+total readings 216
+```
+
+**216 readings, no transition** of state, reason, percentage, material or line on either binding: the nozzle
+moved inside the half-degree the heating line holds (239.9 → 240.1) and the bed between 24.2 and 24.3, and
+neither crossed a whole degree in the line. Both segments held the frame's amber in every reading. **Neither
+light's configuration was written, and `POST /json/cfg` was not called.**
+
+**So `NO FILAMENT` is on the panel right now**, not only in the tests: the machine has been publishing `BUSY` with
+no progress path at all since before the install, which is the `progress-unknown` frame this release adds the case
+for, and the panel's picture decodes to one line of that text. `LOAD IT TO START` is not on it because this frame
+names no job — the rule the tests pin as `TestThePanelSaysOnlyTheFactWhenNoJobIsWaiting` — so the one line the
+panel draws is the first of the pair.
+
+**The way back is `/home/robchartier/wled-rollback/0.12.0-4e93d67/`, and it holds `0.11.0`.** It carries
+`release/wled-release-e9eb2ba/` (the directory the running version executed from, ten files plus `checksums.txt`,
+all ten OK), `installed/` with the module directory the host had, the schema-10 store as `store/config.json`
+(`c80b4238…a8979`, 2,259 B) with its snapshots, `resources.json`, `wled-settings-e9eb2ba.json` (`67708f23…`,
+157 B) and `ROLLBACK-0.11.0-e9eb2ba.md`. Its `SHA256SUMS` lists 24 entries and `sha256sum -c SHA256SUMS` answered
+24 times OK. The way back is two halves — the store put back first, then the release re-staged with
+`module add -approve -settings` and **one** restart.
+
 ## Two facts a reader has to know
 
 - **Installing restarts the core.** `module add` writes the record; a core that is already answering read
