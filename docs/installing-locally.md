@@ -5107,6 +5107,255 @@ all ten OK), `installed/` with the module directory the host had, the schema-10 
 24 times OK. The way back is two halves — the store put back first, then the release re-staged with
 `module add -approve -settings` and **one** restart.
 
+## 23. `0.12.1`: a paused printer says so on the panel
+
+**The release answers one sentence of the operator's: everything on the matrix was amber and nothing said
+paused.** He had loaded filament — which `NO FILAMENT` reported correctly — and then paused the print. The
+machine was `PAUSED`, the frame's reason was `paused-frozen`, and the wall was the same amber as an idle
+printer's. The state table explains why: **every state's default word is empty**, and amber is shared by
+`IDLE`, `BUSY`, `PAUSED` and `ATTENTION`. Measured while he was paused, the panel pushed three pictures on a
+fifteen-second turn — 428, 283 and 279 non-black pixels, two inks, amber and a dim green — and no slide in
+that cycle carried the state.
+
+So this release adds a statement on the same path `NO FILAMENT` already uses, one rung higher:
+
+| case, in this order | what the panel says |
+|---|---|
+| a dialog is open | the dialog's own words (unchanged) |
+| the machine is `PAUSED` | `PAUSED 34%`, or `PAUSED` when there is no percentage it may present |
+| the machine is `STOPPED` | `STOPPED`, the same way |
+| a spool this build can name against a file that names another | `FLEX LOADED` / `FILE SAYS PETG` |
+| no material reported at all, and a job on the bed | `NO FILAMENT` / `LOAD IT TO START` |
+| otherwise, the nozzle below its target | `HEATING TO 240` / `FOR FLEX` |
+| otherwise | today's picture, unchanged |
+
+`PRINTING`, `IDLE`, `BUSY`, `READY` and `FINISHED` are given **no** word: on each of those the picture — a
+green bar filling, or a wall of the colour he chose — says more than a word would. The state table's `word`
+defaults are untouched, and the per-state word feature is untouched: this is not that setting, and if the right
+answer had been a default word it would have been said rather than done.
+
+**The statement holds; it is not a slide of the rotation.** He watched the panel for forty-five seconds and saw
+the picture change every few seconds, so a word that appeared one turn in three would read as a fault. The
+statement is drawn where the print's name is drawn and it replaces the rotation — one line, centred, held for as
+long as the machine stays in that state, on the once-a-second repeat that keeps the controller in realtime.
+
+**`STOPPED` could not fire before this release, and the machine is why.** It publishes a stop in `/job/state`
+and leaves `/state` at `IDLE` — measured on his device after he stopped the print as `/state` `IDLE` with
+`/job/state` `STOPPED`, job id 2134, running false — so a state read off `/state` alone could not tell a stopped
+print from one that never started, and the state table's `STOPPED` row (`rgb(80,80,80)`) was dead code. The
+module's state is now decided from both words, on narrow terms: a `STOPPED` job beside an `IDLE` or `READY`
+machine reads `STOPPED`; a live machine is never overruled (`PRINTING`, `BUSY`, `PAUSED` and `ATTENTION` keep
+their own word whatever the job record still says); an `ERROR` keeps its own; and an idle machine holding no job
+is still idle. `standingState` in `internal/printer` is the one place that decides it, and `Snapshot.State` —
+which the state table, `/status` and the panel's own word already read — is where it lands.
+
+**The panel's word travels only while it may be trusted.** A paused machine whose readings have gone quiet says
+nothing rather than repeating `PAUSED` from a reading minutes old — the rule the heaters, the material and the
+percentage already keep. A terminal word survives silence, as its colour does: nothing a printer could say next
+would change that it was stopped.
+
+### The tests this release is judged by
+
+```console
+$ go test ./internal/render ./internal/printer ./ -run 'Paused|Stopped|Word|WordAndTheNumber|Silent|Dialog|Printing|NoWord|Idle|Live|Terminal' -v
+--- PASS: TestAPausedMachineSaysPausedWithItsPercentage
+--- PASS: TestAPausedMachineWithNoPercentageSaysOnlyTheWord
+--- PASS: TestAStoppedMachineSaysStopped
+--- PASS: TestPausedOutranksTheFilamentLines
+--- PASS: TestADialogOutranksThePausedWord
+--- PASS: TestNoWordForTheStatesThePictureAnswers
+--- PASS: TestASilentPrinterDoesNotSayPaused
+--- PASS: TestStoppedIsReadFromTheJobWhenTheMachineGoesIdle
+--- PASS: TestTheWordAndTheNumberSplitWhenTheyDoNotFitTogether
+--- PASS: TestAPausedPanelDrawsTheWordAndHoldsIt
+--- PASS: TestAStoppedPanelDrawsItsWord
+--- PASS: TestAPrintingPanelStillRotates
+--- PASS: TestAPausedPanelIsComposedOnlyWhereTheWordIsDrawn
+--- PASS: TestAStoppedJobIsTheMachinesState
+--- PASS: TestAnIdleMachineWithNoJobIsStillIdle
+--- PASS: TestALiveMachineIsNeverOverruledByItsJob
+--- PASS: TestAMachineWithSomethingMoreSpecificToSayKeepsIt
+```
+
+Each of the six the brief named, and where it lives: **paused with a known percentage** is
+`TestAPausedMachineSaysPausedWithItsPercentage`, decided through `Decide` from a paused snapshot at 34 % rather
+than assembled by hand; **paused with none** is `TestAPausedMachineWithNoPercentageSaysOnlyTheWord`, on the
+`progress-unknown` frame 0.11.0 deliberately left alone; **stopped** is `TestAStoppedMachineSaysStopped`, plus
+`TestStoppedIsReadFromTheJobWhenTheMachineGoesIdle`, which is his own sequence — a paused print, then a stopped
+one, with the machine's word back at `IDLE`; **a dialog still outranks it** is `TestADialogOutranksThePausedWord`
+(the dialog frame offers no statement at all, and the same reading without the dialog says `PAUSED 34%`); **a
+paused machine with no filament says `PAUSED`** is `TestPausedOutranksTheFilamentLines`, and the brief's own
+reason is the one taken — the pause is the fact about the machine in front of him and the one he just caused,
+and the filament line returns the moment he resumes; **the ordinary printing picture is unchanged** is
+`TestAPrintingPanelStillRotates`, which finds a moment on the other half of the rotation by asking the rotation,
+and `TestNoWordForTheStatesThePictureAnswers` for the five states that get no word.
+
+`TestAPausedPanelDrawsTheWordAndHoldsIt` compares the composed picture pixel for pixel against `PAUSED 34%`
+stamped by the test itself — not against the painter's own output — and then draws **every second of two whole
+turns** and requires one identical picture. `TestASilentPrinterDoesNotSayPaused` is the trap the state word
+opened: a reading 31 s old, an hour old and a printer the host holds no session for all carry no word.
+
+### The gates, on the committed commit
+
+```console
+$ gofmt -l .                      # printed nothing
+$ go build ./...                  BUILD_EXIT=0
+$ go vet ./...                    VET_EXIT=0
+$ go test ./... -count=1
+ok  github.com/nothingmn/wled-printer-status                   6.718s
+ok  github.com/nothingmn/wled-printer-status/internal/ddp      0.006s
+ok  github.com/nothingmn/wled-printer-status/internal/matrix   0.005s
+ok  github.com/nothingmn/wled-printer-status/internal/printer  0.005s
+ok  github.com/nothingmn/wled-printer-status/internal/render   0.006s
+ok  github.com/nothingmn/wled-printer-status/internal/text     0.003s
+ok  github.com/nothingmn/wled-printer-status/internal/wled     0.252s
+$ TEST_EXIT=0
+$ CGO_ENABLED=1 go test -race ./...
+ok  … all seven packages, 1.0 to 9.1 s each    RACE_EXIT=0
+```
+
+Go in `golang:1.26.11` as uid `1000`, the tree and the SDK checkout mounted, `.core` recreated as the relative
+symlink `../prusa-connect`. **The UI was not touched and was not built**: `git diff --stat ff82fc8 HEAD -- ui/`
+is empty, so the release carries the running release's own bundle, copied out of the container and proved by
+digest — `ca7b5f4b…` for `ui/index.js` and `19924148…` for `ui/locales/en.json`, the same two 0.12.0 shipped.
+
+**`module.yaml` differs from HEAD in its version line alone:**
+
+```console
+$ git diff ff82fc8 HEAD -- module.yaml | grep '^[+-][^+-]'
+-version: 0.12.0
++version: 0.12.1
+$ git diff --stat ff82fc8 HEAD
+ CHANGELOG.md                     |  35 ++++++
+ drive.go                         |  40 +++++--
+ internal/printer/printer.go      |  39 ++++++
+ internal/render/render.go        |  24 +++-
+ internal/render/waiting.go       | 109 +++++++++++++++---
+ layout.go                        |  29 +++--
+ main.go                          |   2 +-
+ module.yaml                      |   2 +-
+ 11 files changed, …
+```
+
+**The release is ten files and `checksums.txt`, every one of them out of commit `42394bd`:**
+
+| file | sha256 |
+|---|---|
+| `CHANGELOG.md` | `72359adf5f0b47dd00635537ba7eed55fed5a7c8ae1fca92ad71a460312f7f10` |
+| `LICENSE` | `5922decdb71cc6bd930fe689cb1e2d55fd8b7d9ceb198245ce67d9eec4474c8e` |
+| `module.yaml` | `f2dbde817fcd3381de5cb9b7c0ca431e1085e9f826a639331c36b45fdce9f7db` |
+| `README.md` | `e669cbef05385ba735641bf70c3ee1b03af2d5adf8b12d899fa9aebf218a28cf` |
+| `ui/index.js` | `ca7b5f4b01b15ef862d154e0bf46d7615be85b69fcc90866c659610247ac4dee` |
+| `ui/locales/en.json` | `19924148a6f00bd6ecf5689ae62eccaf788e09858c93150816bc5d2fdf9c8e96` |
+| `wled-printer-status_darwin_arm64` | `f2220b28fd9f17bd1817a5b9b6b6fe72dc7d7d882eb5ade585b60feaad4ffc3f` |
+| `wled-printer-status_linux_amd64` | `3df7e457a040e38e2325f53764a83fcebf5b2004bccf26e93602eda0c1116410` |
+| `wled-printer-status_linux_arm64` | `be1648abcf61b097dd668ed673934625b188328906a547c74859267304cad3db` |
+| `wled-printer-status_windows_amd64.exe` | `91faeebf88788988a3ad48d4eadf9281dd365ed2f336564a6c3e36418926e749` |
+
+The config volume is root-owned on the host, so the staged copy is chowned from a throwaway `alpine` container
+over the volume with `--security-opt label=disable` — `docker cp` lands the files as uid 1000 and the module's
+own container drops `CAP_CHOWN`, so the `chown` from inside it is refused. Verified as the identity the host
+installs it as:
+
+```console
+$ docker exec -u 10001 prusa_connect sh -c 'cd /config/config.d/wled-release-42394bd && id -u && sha256sum -c checksums.txt; echo EXIT=$?'
+10001
+CHANGELOG.md: OK
+LICENSE: OK
+module.yaml: OK
+README.md: OK
+ui/index.js: OK
+ui/locales/en.json: OK
+wled-printer-status_darwin_arm64: OK
+wled-printer-status_linux_amd64: OK
+wled-printer-status_linux_arm64: OK
+wled-printer-status_windows_amd64.exe: OK
+EXIT=0
+```
+
+**Installed with `-settings`, one restart.** The settings document is
+`/config/config.d/wled-settings-4e93d67.json`, 157 B, `67708f23…` — a copy of the document every release since
+`0.10.1` was approved with, because the five options did not change.
+
+```console
+$ docker exec prusa_connect /prusa_connect module add \
+    github.com/nothingmn/wled-printer-status@0.12.1 \
+    -from /config/config.d/wled-release-42394bd \
+    -approve -settings /config/config.d/wled-settings-4e93d67.json
+installed com.github.aux.nothingmn.wled-printer-status/wled-printer-status as sink:wled-printer-status
+  files       config/config.d/modules/wled-printer-status
+  namespace   com.github.aux.nothingmn.wled-printer-status
+  checksums   10 files verified against checksums.txt
+  setting     light1_address … light5_address   (the five settings, unchanged from 0.12.0)
+  granted     org:local#viewer@sink:wled-printer-status for observe
+  memory      32 MiB, set by the author (memory_mib)
+  enabled     yes
+MODULE_ADD_EXIT=0
+
+$ docker restart prusa_connect           # exactly one
+StartedAt=2026-12-10T23:17:08.1775069Z RestartCount=0 Health=healthy
+time=2026-12-10T23:17:09.626Z level=INFO msg="wled-printer-status 0.12.1 is serving on stdio as pid 32"
+```
+
+### The proofs, each with its answer
+
+| read | answer |
+|---|---|
+| `GET …/status` → `build` | `version 0.12.1`, `contract 1`, `store_schema 10` |
+| `GET /api/v1/readiness` | `ready: true`, `serving 7 declared 7`, `blocked: []` |
+| the store | `c80b42384b37a230ff56a2e06971cf623e25af2f9c21ea9c8a465356872a8979`, 2,259 B — unchanged from before the install |
+| the module's errors | `docker logs prusa_connect --since 8m \| grep -c 'level=ERROR'` → `0` |
+| memory | `VmRSS` 17,884 kB and `VmHWM` 17,884 kB — 17.5 MiB against the 32 MiB cap |
+| both lights | `last_send.ok: true` on both bindings, the frame composed once a second |
+
+### The panel, decoded — and what it does not show
+
+The machine was **no longer paused, and no longer holding a stopped job, by the time the install landed.** His
+sequence ran ahead of the release: he paused it, then stopped it, and the job record then went with it — `/status`
+reports `state: IDLE`, `name: ""`, `percent: -1`, `reason: not-a-live-job`, and the live line reads `IDLE ·
+nozzle 62/0 °C · bed 45/0 °C` while the bed and the nozzle cool. So the picture on the panel right now is the
+resting one, and that is the correct picture: there is no pause to report and no stop to report.
+
+`GET …/frames` draws the panel from the frame and returns it as a PNG. Decoded with `zlib`, 8-bit truecolour,
+256 x 64: **16,383 pixels black `0,0,0` and 1 pixel amber `210,165,0` — no ink anywhere, no text.** One amber
+pixel is the reconstruction's whole of a frame whose colour fills a panel nothing is composed onto, and it is the
+proof that the module is *not* composing: an idle machine keeps the controller's own segments.
+
+```console
+$ python3 /tmp/verify.py
+FRAME 10.0.0.136 panel 256 x 64 bytes 262   reason not-a-live-job
+  colours [((0, 0, 0), 16383), ((210, 165, 0), 1)]
+FRAME 10.0.0.253 strip  48 x 1  bytes 88    reason not-a-live-job
+```
+
+**So `PAUSED` is not on the wall, and this section does not claim it is.** What is proved is the picture the
+module draws for that frame, pixel for pixel, at every moment of two rotation turns
+(`TestAPausedPanelDrawsTheWordAndHoldsIt`), and the whole path from his measured snapshot to `PAUSED 34%`
+through `Decide` (`TestAPausedMachineSaysPausedWithItsPercentage`). The live observation is **unproven on
+hardware for 0.12.1**, because the machine left the state before the release arrived. The next time he pauses a
+print, the panel should say `PAUSED` within a second and stay saying it; if it does not, the frame's `reason` and
+`state` on `GET /status` are where to look first.
+
+### The minute, and what the lights did
+
+```console
+$ python3 /tmp/sample.py
+samples 120 distinct 20
+```
+
+**120 readings across both bindings in sixty seconds, no transition of state, reason, percentage or colour**: the
+machine stayed `IDLE` in the amber `210,165,0` throughout and the only thing that moved was the cooling nozzle in
+the live line, 68 → 61 °C, crossing degrees the way the line is meant to. Neither light's configuration was
+written, and `POST /json/cfg` was not called.
+
+**The way back is `/home/robchartier/wled-rollback/0.12.1-42394bd/`, and it holds `0.12.0`.** It carries
+`release/wled-release-4e93d67/` (the directory the running version executed from, ten files plus `checksums.txt`,
+all ten OK), `installed/` with the module directory the host had, the schema-10 store as `store/config.json`
+(`c80b4238…a8979`, 2,259 B) with its snapshots, `resources.json`, `wled-settings-4e93d67.json` (`67708f23…`,
+157 B) and `ROLLBACK-0.12.0-4e93d67.md`. Its `SHA256SUMS` lists 24 entries and `sha256sum -c SHA256SUMS`
+answered 24 times OK. The way back is two halves — the store put back first, then the release re-staged with
+`module add -approve -settings` and **one** restart.
+
 ## Two facts a reader has to know
 
 - **Installing restarts the core.** `module add` writes the record; a core that is already answering read
