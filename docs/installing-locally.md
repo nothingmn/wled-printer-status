@@ -4381,13 +4381,13 @@ $ git diff --name-only 2814a83..41c9f1a -- openapi.json | wc -l
 
 ```console
 $ git diff --stat 2814a83..41c9f1a
- CHANGELOG.md                          |  18 +++++
- internal/printer/device.go            |  36 ++++++++-
- internal/printer/dialogfreshness_test.go | 196 +++++++++++++++++++++++++++++
- internal/printer/printer.go           |  90 +++++++++++++++-
- internal/printer/telemetry.go         |   6 +-
- main.go                               |   2 +-
- module.yaml                           |   2 +-
+ CHANGELOG.md                             |  20 ++++
+ internal/printer/device.go               |  36 +++++-
+ internal/printer/dialogfreshness_test.go | 182 +++++++++++++++++++++++++++++++
+ internal/printer/printer.go              | 107 +++++++++++++++++-
+ internal/printer/telemetry.go            |   9 +-
+ main.go                                  |   2 +-
+ module.yaml                              |   2 +-
  7 files changed, 348 insertions(+), 10 deletions(-)
 ```
 
@@ -4435,7 +4435,7 @@ The two skips are the same on both: `TestDialogWordingIsNotThePublishedTable` (i
 `TestTheInstalledStoreMigratesToThisBuild` (it needs the installed store in place).
 
 **The gates were clean on the working tree and again on the committed commit, from `git archive 41c9f1a`.**
-The export was 189 files; each gate ran in `golang:1.26.11`. The export carries no SDK, so the core checkout
+The export was 187 files; each gate ran in `golang:1.26.11`. The export carries no SDK, so the core checkout
 was mounted at `/work/prusa-connect` and `.core` recreated as `/work/prusa-connect` inside it.
 
 ```console
