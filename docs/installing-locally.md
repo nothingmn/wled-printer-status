@@ -4619,6 +4619,219 @@ store it archives is `c80b4238…a8979` and the binary is `cb7b6142…`, both th
 when the archive was taken. The way back is two halves — the store put back first, then the release re-staged
 with `module add -approve -settings` and **one** restart.
 
+## 21. `0.11.0`: the panel says what the printer is waiting for
+
+**The release exists to meet a thing the operator said while he was changing filament: the panel was amber
+and it carried the print's name, which told him nothing.** The machine knew three things the panel did not
+say — the material loaded in head 0 (`FLEX`), the temperature it was driving the nozzle to (`177.3 -> 240`),
+and the material the file asked for (`…_0.2mm_PETG_…`) — and the last of those is the one worth catching: a
+print started on the wrong filament fails an hour in, and the panel is the only screen in the room.
+
+```
+/state = BUSY                      (no dialog, no /dialog/code at all)
+/job/display = L50_sealFlashlight_1_0.4n_0.2mm_PETG_MK4IS_8m.gcode
+/job/progress = 0
+/tools/0/material_package_instance/package/material/abbreviation = FLEX
+/tools/0/nozzle_temp = 177.3   /tools/0/nozzle_target_temp = 240
+```
+
+**What the panel now says, in this order, while the printer has taken a job and is not printing it** — the
+frame's own `starting` reason, which is `BUSY` at 0 %:
+
+| case | the two lines |
+|---|---|
+| the loaded material and the file's disagree | `FLEX LOADED` / `FILE SAYS PETG` |
+| otherwise, the nozzle below its target | `HEATING TO 240` / `FOR FLEX` |
+| otherwise | today's picture, unchanged |
+
+Two lines at most, 42 characters a line — the panel's own width at the scale the dialog's text is set in —
+refused rather than clipped, and the band is shortened to one line rather than one line being cut. The
+statement stands where the digits and the name stand, so a layout with `name` off is not given it. A dialog
+still outranks all of it, and a printing job keeps the picture it had.
+
+**The parse, and its limits.** PrusaSlicer writes the material into the file name after the layer height.
+This build reads **the part immediately after the layer height**, and only when it is a material on a finite
+list — `PLA`, `PETG`, `ABS`, `ASA`, `TPU`, `FLEX`, `PA`, `PC`, `PVA`, `PVB`, `HIPS`, `CPE`, `PP`, `PEEK`,
+`PEI`, `POM`, `TPE`, `BVOH`, `PVP`, `PCTG`, `PET`. A `-CF` or `CF` suffix is part of the material
+(`PETG-CF`) and is taken off before the two sides are compared, so a PETG-CF spool on a PETG file is not a
+mismatch. A name with no recognised token claims nothing at all — not a mismatch and not a material — and a
+mismatch is claimed only when both sides are known and differ. The words are two statements of fact rather
+than a verdict, because the parse is a heuristic and a false positive must not read as an accusation.
+
+**Both halves moved together, and no tag exists.**
+
+```console
+$ grep -n '^version:' module.yaml
+17:version: 0.11.0
+$ grep -n 'release = extension.Version' main.go
+129:\trelease = extension.Version("0.11.0")
+$ git tag --list 'v0.11*'
+                                           # v0.11.0 is untagged, as v0.10.1 to v0.10.3 are
+$ git diff 99c6f1a..e9eb2ba -- module.yaml | grep '^[+-][^+-]'
+-version: 0.10.3
++version: 0.11.0
+$ git diff --stat 99c6f1a..e9eb2ba | tail -1
+ 8 files changed, 747 insertions(+), 2 deletions(-)
+```
+
+**`module.yaml`'s only changed line is its version**, so `sends`, the five options, the ports and the five
+egress entries are byte for byte what `0.10.3` shipped, there is no new route (`openapi.json` is untouched)
+and the store schema is unchanged at 10.
+
+**The gates, on the committed commit, in `golang:1.26.11` as uid `1000`.** The SDK is a gitignored symlink,
+so the export carries none: the core checkout was mounted and `.core` recreated inside it.
+
+```console
+$ gofmt -l .                      # printed nothing
+$ go build ./...                  BUILD_OK
+$ go vet ./...                    VET_OK
+$ go test ./... -count=1
+ok  github.com/nothingmn/wled-printer-status                   6.938s
+ok  github.com/nothingmn/wled-printer-status/internal/ddp      0.007s
+ok  github.com/nothingmn/wled-printer-status/internal/matrix   0.005s
+ok  github.com/nothingmn/wled-printer-status/internal/printer  0.006s
+ok  github.com/nothingmn/wled-printer-status/internal/render   0.006s
+ok  github.com/nothingmn/wled-printer-status/internal/text     0.004s
+ok  github.com/nothingmn/wled-printer-status/internal/wled     0.252s
+$ CGO_ENABLED=1 go test -race ./...
+ok  … all seven packages, 1.0 to 8.6 s each
+```
+
+**The four tests this release is judged by.**
+
+```console
+$ go test ./internal/render -run Waiting -v
+--- PASS: TestTheWaitingStatementFitsThePanel
+$ go test . -run 'Mismatched|Matching|DialogOutranks' -v
+--- PASS: TestAMismatchedSpoolIsDrawnOnThePanel
+--- PASS: TestAMatchingSpoolKeepsThePictureItHad
+--- PASS: TestADialogOutranksWhatThePrinterIsWaitingOn
+```
+
+`TestThePanelNamesTheMismatchWhileThePrinterWaits` and `TestTheFilesMaterialIsReadOutOfTheSlicersOwnParts`
+in `internal/render/waiting_test.go` are the words and the parse — the live case, a matching spool, a
+lower-case name, `PETG-CF`, `PACF`, `ASA-CF`, a name with no layer height, and a layer height with
+something that is not a material after it. `TestAMismatchedSpoolIsDrawnOnThePanel` draws the two lines on
+the operator's 256x64 geometry and compares the lit pixels to those two lines stamped directly, so a blank
+or re-wrapped panel fails. `TestTheWaitingStatementFitsThePanel` walks every phrase against the 42-column
+budget, so a longer sentence fails here rather than on the wall.
+
+**The release is ten files and `checksums.txt`, the manifest the commit's own `module.yaml`:**
+
+| file | bytes | sha256 |
+|---|---|---|
+| `CHANGELOG.md` | 96,088 | `839acf46c1dcd9060fe0fc6ad5766e3008754b11d5ed30a19d6cae9f4261fa86` |
+| `LICENSE` | 1,069 | `5922decdb71cc6bd930fe689cb1e2d55fd8b7d9ceb198245ce67d9eec4474c8e` |
+| `module.yaml` | 16,842 | `6489ec6b6881950eaaf7a6b2ea6a367f28e811dca35c759e393630e54b482ec3` |
+| `README.md` | 67,608 | `e669cbef05385ba735641bf70c3ee1b03af2d5adf8b12d899fa9aebf218a28cf` |
+| `ui/index.js` | 305,175 | `800e3992eae578f978e15bb701a92c35ca88eab154c2785b3890fdcd44455f6a` |
+| `ui/locales/en.json` | 57,608 | `19924148a6f00bd6ecf5689ae62eccaf788e09858c93150816bc5d2fdf9c8e96` |
+| `wled-printer-status_darwin_arm64` | 11,675,922 | `505add8c68fbab1996131da300e5208b4a8185f1bf3b9c870312f74f37bec75b` |
+| `wled-printer-status_linux_amd64` | 12,200,036 | `e07eb1f179bd52233bb4b38dccaeb28f93b9db53093b6aab2376e3b60d9f1e37` |
+| `wled-printer-status_linux_arm64` | 11,341,504 | `9c7366ef4dbcac821adb340831f61596ee0e0a8b059729797c9337094df6c2a9` |
+| `wled-printer-status_windows_amd64.exe` | 12,381,184 | `db2d30463cf8bb5172fb25c92a0c6a2ae14bdd42fc341cffe91be842abf82af6` |
+
+**The browser half is unchanged for the sixth release running** — `git diff HEAD~1 -- ui/` is empty — so the
+running bundle is the `0.10.1` one copied out of `/config/config.d/wled-release-41c9f1a/ui/`, and its two
+digests are the two above.
+
+```console
+$ docker exec -u 10001 prusa_connect sh -c 'cd /config/config.d/wled-release-e9eb2ba && id -u && sha256sum -c checksums.txt; echo EXIT=$?'
+10001
+CHANGELOG.md: OK
+LICENSE: OK
+module.yaml: OK
+README.md: OK
+ui/index.js: OK
+ui/locales/en.json: OK
+wled-printer-status_darwin_arm64: OK
+wled-printer-status_linux_amd64: OK
+wled-printer-status_linux_arm64: OK
+wled-printer-status_windows_amd64.exe: OK
+EXIT=0
+```
+
+**Installed with `-settings`, one restart.** The settings document is
+`/config/config.d/wled-settings-e9eb2ba.json`, 157 B, a copy of the `67708f23…` document every release since
+`0.10.1` was approved with, because the five options did not change and this is not a new approval:
+
+```console
+$ docker exec prusa_connect /prusa_connect module add \
+    github.com/nothingmn/wled-printer-status@0.11.0 \
+    -from /config/config.d/wled-release-e9eb2ba \
+    -approve -settings /config/config.d/wled-settings-e9eb2ba.json
+installed com.github.aux.nothingmn.wled-printer-status/wled-printer-status as sink:wled-printer-status
+  files       config/config.d/modules/wled-printer-status
+  namespace   com.github.aux.nothingmn.wled-printer-status
+  checksums   10 files verified against checksums.txt
+  setting     light1_address … light5_address   (the five settings, unchanged from 0.10.3)
+  connects to the host in the setting light1_address port 80,4048 from the process: …
+  granted     org:local#viewer@sink:wled-printer-status for observe. The viewer role also carries view_resource, read_storage
+  memory      32 MiB, set by the author (memory_mib)
+  enabled     yes
+EXIT=0
+```
+
+**Exactly one `docker restart prusa_connect`**, and the module was serving `0.11.0` two seconds later:
+
+```console
+$ docker inspect -f 'StartedAt={{.State.StartedAt}} RestartCount={{.RestartCount}} Health={{.State.Health.Status}}' prusa_connect
+StartedAt=2026-12-10T22:42:04.249504912Z RestartCount=0 Health=healthy
+$ docker logs prusa_connect | grep 'wled-printer-status 0.11.0 is serving'
+time=2026-12-10T22:42:06.083Z level=INFO msg="wled-printer-status 0.11.0 is serving on stdio as pid 41"
+```
+
+**The declaration's service checksum is the release's linux binary**, `e07eb1f1…`, and the assets checksum
+is `80eaeed8…`.
+
+### The proofs, each with its answer
+
+| read | answer |
+|---|---|
+| `GET …/status` | `build` `{"version":"0.11.0",…}`, two bindings, `last_send.ok: true` on both, `Hermes MK4` `connected: true` |
+| `GET /api/v1/readiness` | `ready: true`, `serving 7 declared 7`, `blocked: []` |
+| the store | `version 10`, 2,259 B, `c80b42384b37a230ff56a2e06971cf623e25af2f9c21ea9c8a465356872a8979` — unchanged from before the install |
+| the module's errors | `docker logs prusa_connect \| grep level=ERROR \| grep -c 2026-12-10` → `0`; the thirteen in the log are the core's own dashboard faults from 2026-11-24 to 11-30 |
+| memory | `VmRSS` and `VmHWM` **17,500 kB = 17.1 MiB against the 32 MiB cap** |
+
+### The three minutes, and what the panel actually said
+
+**The printer had moved past the filament change before the install**, so the mismatch and heating lines
+were not seen on the wall. What it was doing instead is the honest answer to "what did the panel say":
+`BUSY`, with **no `/job/progress` at all** and **no material reported** on head 0, the nozzle at its 240
+target, and the frame amber with no percentage and no name — `progress-unknown`, which is the picture this
+release deliberately leaves alone. Every sample below is that same picture, once a second for three
+minutes, on both lights:
+
+```console
+$ python3 /tmp/sample3.py 180
+15:42:45 10.0.0.136  state=BUSY pct=-1 reason=progress-unknown mat=None noz=240/240 frame=210,165,0 seg=210,165,0 stop=256
+15:42:45 10.0.0.253  state=BUSY pct=-1 reason=progress-unknown mat=None noz=240/240 frame=210,165,0 seg=210,165,0 stop=24
+…
+15:46:10 10.0.0.253  state=BUSY pct=-1 reason=progress-unknown mat=None noz=239.8/240 frame=210,165,0 seg=210,165,0 stop=24
+---- transitions ----
+10.0.0.136 samples=180   first ('BUSY','progress-unknown',-1,None,240,'210,165,0','210,165,0')
+10.0.0.253 samples=180   first ('BUSY','progress-unknown',-1,None,240,'210,165,0','210,165,0')
+```
+
+**360 readings, no transition of state, reason or colour on either light**: the only thing that moved was
+the nozzle, between 239.8 and 240.1, exactly the half-degree slack the heating line holds so that a panel
+does not twitch. Both segments held the frame's amber, `210,165,0`, in every reading — the strip on segment
+0 of `10.0.0.136` and the panel on segment 2 of `10.0.0.253` — and neither configuration was written.
+
+**So the feature is proved by the tests and not yet by the lights**, and the reason is worth recording:
+during a filament change the machine publishes `/job/progress = 0` and `BUSY`, which is the frame's
+`starting` reason and where the statement fires; once the job has been taken but the firmware publishes no
+progress path at all, the frame is `progress-unknown` and this release says nothing new. When the operator
+next changes filament on a job the machine has taken at 0 %, the two lines are what the panel will show.
+
+**The way back is `/home/robchartier/wled-rollback/0.11.0-e9eb2ba/`, and it holds `0.10.3`.** It carries
+`release/wled-release-41c9f1a/` (the eleven files including `checksums.txt`), `installed/module/` with the
+binary and the bundle the host ran, the schema-10 store as `store/config.json`
+(`c80b4238…a8979`, 2,259 B) with `.owner` and its one snapshot, `resources.json`,
+`wled-settings-41c9f1a.json` (`67708f23…`, 157 B) and `ROLLBACK-0.10.3-41c9f1a.md`. Its `SHA256SUMS` lists
+24 entries and `sha256sum -c SHA256SUMS` answered 24 times OK. The way back is two halves — the store put
+back first, then the release re-staged with `module add -approve -settings` and **one** restart.
 ## Two facts a reader has to know
 
 - **Installing restarts the core.** `module add` writes the record; a core that is already answering read
