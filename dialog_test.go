@@ -4,8 +4,8 @@
 //
 //  1. **A code we know colours the light red and says what is wrong.** A strip is the error red and
 //     nothing filled; a panel is the error red with the sentence on it, and nothing else lit.
-//  2. **A code we do not know colours the light red and says only the number.** No heading invented,
-//     no guess at the fault, and never a blank panel.
+//  2. **A code we do not know colours the light red, says its family if it has one, and says only the
+//     number if it has not.** No heading invented, no guess at the fault, and never a blank panel.
 //  3. **The words fit.** Two lines at the font's own size, on a 256-wide panel, and the budget is the
 //     font's arithmetic rather than the number 42 written out again.
 //  4. **A dialog outranks the rest.** Not the state table's word, not a moment fired by a transition,
@@ -191,8 +191,13 @@ func TestAMappedCodeIsTheErrorColourAndItsSentence(t *testing.T) {
 // TestAnUnknownCodeIsTheNumberAndNoGuess is the other half of the mapping, and the half that keeps
 // this module honest: a number nobody here has words for shows the number, asks for a person, and
 // says nothing about the fault — never a blank panel and never a sentence from the table.
+//
+// The code is in a family this module does not answer for at all. 13805 used to be the fixture here,
+// and it is now a row: the wrong-filament dialog an MK4 raises, which this table had wrongly dismissed.
+// A code whose family *is* answered for gets the family's sentence instead, which is a different test
+// and a different amount of knowing.
 func TestAnUnknownCodeIsTheNumberAndNoGuess(t *testing.T) {
-	const code = "13805"
+	const code = "13777"
 
 	frame := dialogFrame(t, &printer.Dialog{Code: code})
 
@@ -618,8 +623,7 @@ func TestNoDialogSentenceIsShorterThanAWord(t *testing.T) {
 // every dialog on the wall.
 //
 // It also pins what the dialog is *not*: not ATTENTION's amber, which is the state a dialog is
-// usually open on and the colour the panel shows for one today, and not a literal red written into
-// the painter.
+// usually open on, and not a literal red written into the painter.
 func TestADialogIsDrawnInTheErrorStatesColour(t *testing.T) {
 	snapshot := dialogSnapshot(t, &printer.Dialog{Code: "13109"})
 
@@ -713,5 +717,171 @@ func TestADialogSentenceBreaksAtItsFullStop(t *testing.T) {
 		if !strings.HasSuffix(broken[0], ".") {
 			t.Fatalf("the sentence for %s breaks at %q and not at its full stop", row.fault, broken)
 		}
+	}
+}
+
+// TestTheWrongFilamentCodeSaysWhatIsWrong is the code the operator met on his own machine: 13805 is
+// the wrong-filament dialog on an MK4 — the G-code asks for one material and the tool has another
+// loaded — and a panel that answers it with "PRINTER NEEDS YOU / CODE 13805" is a panel that made him
+// read a number off the wall and look it up.
+//
+// The sentence is this module's own, and it says both halves of what the machine is asking: what is
+// wrong, and the two things a person may do about it.
+func TestTheWrongFilamentCodeSaysWhatIsWrong(t *testing.T) {
+	const code = "13805"
+
+	sentence, known := dialogSentence(code)
+	if !known {
+		t.Fatalf("%s has no sentence: the wrong-filament dialog is the commonest one this printer raises", code)
+	}
+
+	const want = "THE WRONG FILAMENT IS LOADED. CHANGE OR CONFIRM THE SPOOL"
+	if sentence != want {
+		t.Fatalf("%s says %q, want %q", code, sentence, want)
+	}
+
+	lines, scrolling := dialogWords(aDialog(code), livePanel.width)
+	if scrolling != "" {
+		t.Fatalf("%s was scrolled: %q", code, scrolling)
+	}
+
+	if !slices.Equal(lines, []string{"THE WRONG FILAMENT IS LOADED.", "CHANGE OR CONFIRM THE SPOOL"}) {
+		t.Fatalf("%s breaks as %q, want the fault on one line and the answer on the next", code, lines)
+	}
+}
+
+// TestACodeWithNoRowSaysItsFamily covers the middle step: a code this table holds no row for, in a
+// family it does hold, is answered with what the family is rather than with a number.
+//
+// It also pins the ordering the family must not break: 816 has a row, so it stays the print fan and is
+// not filed under 8xx's filament wording — an exact fault always wins over its family.
+func TestACodeWithNoRowSaysItsFamily(t *testing.T) {
+	sentence, known := dialogSentence("13820")
+	if !known {
+		t.Fatal("13820 is in the 8xx family and the family says nothing: an unmapped code is back to a number")
+	}
+
+	if sentence != "FILAMENT PROBLEM. CHECK WHAT IS LOADED AND THE SENSOR" {
+		t.Fatalf("13820 says %q, want the 8xx family's own words", sentence)
+	}
+
+	// A code nobody would raise, in the temperature family, to show the answer is the family's and not
+	// a leftover from the filament one.
+	heat, known := dialogSentence("13255")
+	if !known || heat != "A TEMPERATURE FAULT. CHECK THE HEATER AND ITS SENSOR" {
+		t.Fatalf("13255 says %q (known %v), want the 2xx family's words", heat, known)
+	}
+
+	// The exact row wins: the print fan is 816 and it does not become a filament problem.
+	fan, known := dialogSentence("13816")
+	if !known || fan != "THE PRINT FAN HAS STOPPED. FREE IT OF DEBRIS" {
+		t.Fatalf("13816 says %q (known %v), want the table's own row for the print fan", fan, known)
+	}
+}
+
+// TestACodeInAFamilyThisModuleDoesNotKnowAsksForTheNumber is the last step and the one that keeps the
+// fallback honest: 6xx, 7xx, 9xx and 0xx are families this module has no sentence for, and a code in
+// one of them shows the heading and the number, which is true, rather than a guess dressed as a
+// family.
+func TestACodeInAFamilyThisModuleDoesNotKnowAsksForTheNumber(t *testing.T) {
+	for _, code := range []string{"13777", "12901", "25615"} {
+		if sentence, known := dialogSentence(code); known {
+			t.Fatalf("%s answered %q, and this module holds no family for it", code, sentence)
+		}
+
+		lines, scrolling := dialogWords(aDialog(code), livePanel.width)
+		if scrolling != "" {
+			t.Fatalf("%s was scrolled: %q", code, scrolling)
+		}
+
+		want := []string{dialogHeading, dialogCodeLabel + " " + code}
+		if !slices.Equal(lines, want) {
+			t.Fatalf("%s says %q, want %q", code, lines, want)
+		}
+	}
+}
+
+// TestNoFamilySentenceNeedsMoreThanTwoLines is the table's own guard, one level out: a family's
+// sentence is drawn on the same panel as a row's, so it is held to the same budget and to the same
+// font.
+//
+// It walks the families through the codes rather than through the map, so a family that is answered
+// for a code but not reachable from one is caught here as well.
+func TestNoFamilySentenceNeedsMoreThanTwoLines(t *testing.T) {
+	budget := glyphsThatFit(livePanel.width, panelLineScale) * dialogLines
+
+	families := map[string]string{
+		"1": "A MECHANICAL FAULT. CHECK THE MACHINE AND TRY AGAIN",
+		"2": "A TEMPERATURE FAULT. CHECK THE HEATER AND ITS SENSOR",
+		"3": "AN ELECTRICAL FAULT. SWITCH OFF AND CHECK THE WIRING",
+		"4": "A CONNECTION FAULT. CHECK THE CABLES AND THE NETWORK",
+		"5": "A SYSTEM FAULT. RESTART THE PRINTER AND TRY AGAIN",
+		"8": "FILAMENT PROBLEM. CHECK WHAT IS LOADED AND THE SENSOR",
+	}
+
+	for family, want := range families {
+		// A fault number no row holds, so the answer has to come from the family.
+		code := "13" + family + "99"
+
+		sentence, known := dialogSentence(code)
+		if !known {
+			t.Fatalf("%s has no sentence and %sxx is a family this module answers for", code, family)
+		}
+
+		if sentence != want {
+			t.Fatalf("%s says %q, want the %sxx family's %q", code, sentence, family, want)
+		}
+
+		if len(sentence) > budget {
+			t.Fatalf("the family sentence %q is %d characters and two lines hold %d", sentence, len(sentence), budget)
+		}
+
+		if drawable := drawableName(sentence); drawable != sentence {
+			t.Fatalf("the family sentence is not in the font's own characters: %q became %q", sentence, drawable)
+		}
+
+		lines, scrolling := dialogWords(aDialog(code), livePanel.width)
+		if scrolling != "" || len(lines) > dialogLines {
+			t.Fatalf("%s does not fit two lines: %q (scrolling %q)", code, lines, scrolling)
+		}
+	}
+}
+
+// TestTheCodesThatWereDismissedAreMapped is the correction written down: three codes were left out of
+// the table on a reason that did not survive being looked at, and each of them is now a row with its
+// own sentence.
+//
+// 813 and 119 are not filed under the fault that looks like them — a toolchanger crash is not the head
+// hitting the bed, and an obstruction in the extruder is not filament jammed in it — because the whole
+// point of a row is that it says the thing that is true of that code.
+func TestTheCodesThatWereDismissedAreMapped(t *testing.T) {
+	cases := map[string]string{
+		"805": "THE WRONG FILAMENT IS LOADED. CHANGE OR CONFIRM THE SPOOL",
+		"813": "A TOOL CHANGE FAILED. CHECK THE TOOLCHANGER AND TRY AGAIN",
+		"119": "SOMETHING IS BLOCKING THE EXTRUDER. CLEAR IT AND TRY AGAIN",
+	}
+
+	for fault, want := range cases {
+		sentence, known := dialogSentence("13" + fault)
+		if !known {
+			t.Fatalf("%s is not mapped: %s", fault, want)
+		}
+
+		if sentence != want {
+			t.Fatalf("%s says %q, want %q", fault, sentence, want)
+		}
+	}
+
+	// The two that were nearly the same thing as another row say their own thing instead.
+	crash, _ := dialogSentence("809")
+	change, _ := dialogSentence("813")
+	if crash == change {
+		t.Fatalf("813 says what 809 says (%q): a failed tool change is not the head hitting something", crash)
+	}
+
+	stuck, _ := dialogSentence("101")
+	blocked, _ := dialogSentence("119")
+	if stuck == blocked {
+		t.Fatalf("119 says what 101 says (%q): an obstruction is not filament jammed in the gears", stuck)
 	}
 }

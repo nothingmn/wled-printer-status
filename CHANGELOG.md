@@ -10,6 +10,32 @@ refusal. Name the route and the setting key, never a function or a file.
 A change that has landed but has not been released sits under `Unreleased` at
 the top, and `version:` in `module.yaml` is the newest released heading below it.
 
+## 0.10.1 — 2026-12-10
+
+**One frame reaches every light in one colour, and a dialog's code now says what is wrong instead of
+`PRINTER NEEDS YOU`.** No option is added, no route, no port and no egress entry: `module.yaml`'s `sends`,
+options, ports and egress entries are byte for byte what 0.10.0 shipped. What changes in the manifest is its
+`version:` — so **re-add the module after upgrading**, as after every release whose manifest moves.
+
+- **A panel is left in the colour the module reports for it.** A panel that draws a picture had its own
+  segment left in the dark background, so one frame was two colours on two devices: a strip written the
+  dialog's error red, and a panel whose controller answered `[0,0,0]` for the same frame while `/status`
+  said red. The segment is now the frame's own colour — the dialog's red, a printing green, the amber of
+  ATTENTION — and the picture over it is unchanged. What it costs: a panel whose stream is lost now rests in
+  the state's colour instead of a dark panel, which is what a strip has always done.
+- **The wrong-filament dialog is answered in words.** `13805` — the G-code asks for one material and the
+  tool has another loaded — was deliberately unmapped, on a reading of the code that belonged to a different
+  printer. It is the dialog an MK4 raises most often, and a panel now says what it is: the fault on one line
+  and what to do about it on the next.
+- **Two more codes that were dismissed are mapped.** `813`, a failed tool change, and `119`, something
+  blocking the extruder: each says its own thing rather than borrowing the sentence of the fault that nearly
+  resembles it.
+- **A code with no row now says its family.** When the exact fault has no sentence, the family its digits
+  name does: `1xx` mechanical, `2xx` temperature, `3xx` electrical, `4xx` connectivity, `5xx` system, `8xx`
+  filament — `FILAMENT PROBLEM. CHECK WHAT IS LOADED AND THE SENSOR`, for instance. An exact row always wins
+  over its family, so `816` stays the print fan. A code in a family this build does not know still says
+  `PRINTER NEEDS YOU` and its number, which is the honest answer rather than a guess.
+
 ## 0.10.0 — 2026-12-10
 
 **A dialog on the printer's own screen now reaches the light: it is red while it is open, and on a panel it

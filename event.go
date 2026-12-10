@@ -313,6 +313,28 @@ func (ev event) wholeLight() bool {
 	return ev.picture != nil || ev.preset != "" || ev.pattern != "" || ev.word != ""
 }
 
+// bodyColour is the colour the establishing body leaves segment 0 in: the frame's own colour for a
+// composed picture, and the dark background for a word or a diagnostic pattern.
+//
+// A composed picture is a frame the driver decided — a dialog's red, a printing green — and /status
+// publishes that frame's colour for the binding. The panel's own segment has to be left in that
+// colour, or one frame reaches two lights in two colours: a strip given the frame over JSON, and a
+// panel given something no frame ever decided. The pixels still carry the picture and the layout's
+// own background is still the background; this is the colour the panel rests in when realtime ends,
+// and a person walking past a panel whose stream was lost should see the state the printer is in
+// rather than a hole.
+//
+// A word or a pattern is not a frame: its pixels are the state's colour on the dark background,
+// /status reports the frame the state is in and not the word, and painting the whole panel a bright
+// colour underneath a word would be this function inventing a picture nobody decided.
+func (ev event) bodyColour() wled.RGB {
+	if ev.picture != nil {
+		return ev.picture.frame.Colour
+	}
+
+	return finishedWordBackground
+}
+
 // segmentName is what the establishing body calls segment 0: the word this event spells, or the
 // pattern's name, and nothing at all for a composed frame.
 //
@@ -790,12 +812,13 @@ func (w *writer) paintEvent(ctx context.Context, ev event) ([]wled.RGB, error) {
 		return nil, fmt.Errorf("the %q %s was not drawn: %w", ev.label(), ev.noun(), err)
 	}
 
-	// One body for every picture this module paints over DDP, and the two ways it differs are the
-	// two the picture decides: the word travels as the segment's own name, because that is how
-	// /json/state says which word the panel is holding, and a composed frame is named nothing
-	// because a segment's name is a string a controller may later draw with an effect, and this
-	// module's steady body clears it again anyway (see stripSegments).
-	if err = w.light.SetSegments(ctx, establishingBody(geometry, ev.segmentName(), ev.picture != nil)); err != nil {
+	// One body for every picture this module paints over DDP, and the three ways it differs are the
+	// three the picture decides: the word travels as the segment's own name, because that is how
+	// /json/state says which word the panel is holding, a composed frame is named nothing because a
+	// segment's name is a string a controller may later draw with an effect and this module's steady
+	// body clears it again anyway (see stripSegments), and the colour the segment is left in is the
+	// frame's own for a composed picture and the dark background for a word (see bodyColour).
+	if err = w.light.SetSegments(ctx, establishingBody(geometry, ev.segmentName(), ev.picture != nil, ev.bodyColour())); err != nil {
 		return nil, err
 	}
 
@@ -822,7 +845,11 @@ func (w *writer) paintEvent(ctx context.Context, ev event) ([]wled.RGB, error) {
 // /json/state then says which word the panel is holding, and cleared because a composed frame is not
 // a word and a name would outlive it on this firmware, which keeps a segment's name through a body
 // that does not mention one.
-func establishingBody(geometry panel, name string, clear bool) []wled.SegmentWrite {
+//
+// colour is what the segment is left in, and it comes from `bodyColour` rather than being written
+// here: a body that always painted the dark background left the panel's own segment a colour no
+// frame had decided, so one frame reached two lights in two colours.
+func establishingBody(geometry panel, name string, clear bool, colour wled.RGB) []wled.SegmentWrite {
 	segment := wled.SegmentWrite{
 		ID:        firstSegment,
 		First:     0,
@@ -830,7 +857,7 @@ func establishingBody(geometry panel, name string, clear bool) []wled.SegmentWri
 		FirstRow:  0,
 		RowCount:  geometry.height,
 		On:        true,
-		Colour:    finishedWordBackground,
+		Colour:    colour,
 		Name:      name,
 		ClearName: clear,
 	}

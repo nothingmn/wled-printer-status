@@ -736,14 +736,21 @@ func TestTheComposedPanelIsHandedBackWhenThePrintEnds(t *testing.T) {
 	finished := render.Frame{Colour: render.ColourFinished, Total: 16384, Percent: -1, Reason: render.ReasonNoLiveJob}
 
 	mark := clock.mark()
+
+	// The writes on the light *before* the finished frame is offered. What takes the light back has to
+	// be counted from here and not by its colour: since 0.10.1 the establishing body the composed
+	// picture was drawn over carries the frame's own colour, and a printing frame and a finished frame
+	// are the same green — so a colour match alone finds the body the picture went up on as well.
+	before := len(light.shown())
+
 	pen.submit(finished)
 
 	// The frame that takes the light back is the plain one: the whole panel in the finished colour, not
-	// the composed picture's establishing body, which is the background.
+	// the composed picture's establishing body.
 	finishedFrames := func() int {
 		shown := 0
 
-		for _, call := range light.shown() {
+		for _, call := range light.shown()[before:] {
 			if len(call.segments) > 0 && call.segments[0].On && call.segments[0].Colour == render.ColourFinished {
 				shown++
 			}

@@ -946,8 +946,11 @@ sees exactly what it saw before this feature existed.
   for as long as it is open, and on a panel it says what the fault is in two lines. The words are this
   module's own, written for it: the published table of Prusa error codes is GPL-3.0 and this module is MIT,
   so no sentence from it is copied here or paraphrased close enough to be recognised as a copy — the numbers
-  are facts, the wording is ours. A code this build has no words for shows the number and nothing else about
-  the fault, which is the honest answer rather than a guess.
+  are facts, the wording is ours. A code this build has no row for still says something better than a
+  number: the family its digits name — `FILAMENT PROBLEM. CHECK WHAT IS LOADED AND THE SENSOR` for the 8xx
+  dialogs, and a sentence each for 1xx, 2xx, 3xx, 4xx and 5xx — and only a code in a family this build does
+  not know shows the number and nothing else about the fault, which is the honest answer rather than a
+  guess.
   The red is the **ERROR row of the state table**, so recolouring ERROR on the Colours screen recolours every
   dialog — and **every** dialog takes it, a filament change as much as a crash. That is deliberate: a picture
   on a light cannot tell a question from a fault, and this module would rather colour a harmless prompt red

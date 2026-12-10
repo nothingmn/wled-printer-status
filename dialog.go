@@ -29,17 +29,28 @@
 // digits: one row then answers for every printer that can raise that fault, and a machine this
 // module has never seen still gets its own wording rather than "an unknown code".
 //
-// # What is not mapped, and why that is not laziness
+// # The table, then the family, then the number
 //
-// A code this file does not hold is a code nobody here could say anything certain about, and a
-// guess on a light is worse than a number: the number is what the person will look up or read
-// off the machine's own screen, and it is true. So an unmapped code shows the heading that asks
-// for a person and the number itself, and says nothing about the fault. The rows that are here
-// are the families an operator meets in a working day — the steel sheet, filament, a crash, a
-// fan, a heater, the MMU — and each of them is a fault whose meaning the three digits fix
-// exactly. A fault that is only nearly like one of those stays out: 813 is a crash code whose
-// own subject is the toolchanger, so it is not mapped to a collision, and 119 is an obstruction
-// in the extruder that is not the same thing as filament stuck in it.
+// A code is answered in three steps, and each step is a different amount of knowing:
+//
+//  1. **A row in the table below** is the fault itself, and it is the only thing that says what went
+//     wrong. Every row here is a fault whose three digits fix its meaning exactly.
+//  2. **A family** — the Y of the code — is what is left when the fault is not one this file holds:
+//     a filament fault, a heater, wiring, the network, the firmware. That is a real thing to say and
+//     a person can act on it, and it is honest about being a family: `FILAMENT PROBLEM. CHECK WHAT IS
+//     LOADED` does not claim to know which filament fault it is. A family that this module does not
+//     know — 6, 7, 9, 0 — is not guessed at.
+//  3. **The heading and the number** are what is left when neither applies: it asks for the person the
+//     machine is waiting on, shows the number to look up, and says nothing about the fault. A guess on
+//     a light is worse than a number, because the number is what the person will read off the machine's
+//     own screen and it is true.
+//
+// Exact rows win over families, and that ordering is the whole safety of the second step: 816 is a fan
+// the table holds, and it says so rather than being filed under the family its digits happen to share.
+// A code only stays out of the table when there is a sentence that can be said about it and it is not
+// one this module can say — and a code family that is plausible for a printer dialog is mapped rather
+// than dismissed. 805 was left out on a remembered label about a different machine; it is the
+// wrong-filament dialog an MK4 raises most often, and it is a row here now.
 package main
 
 import (
@@ -106,6 +117,12 @@ var dialogWordings = []dialogWording{
 	{fault: "101", sentence: "FILAMENT IS STUCK IN THE EXTRUDER. UNLOAD IT AND FEED IT AGAIN"},
 	{fault: "108", sentence: "FILAMENT IS STUCK IN THE EXTRUDER. UNLOAD IT AND FEED IT AGAIN"},
 
+	// 119 is the extruder refusing to turn because something is in the way. That is a different
+	// fault from filament jammed in the gears — the obstruction is not necessarily filament — so it
+	// has a sentence of its own rather than being filed with 101, and it is not left out: a person
+	// who is told something is blocking the extruder knows what to do about it.
+	{fault: "119", sentence: "SOMETHING IS BLOCKING THE EXTRUDER. CLEAR IT AND TRY AGAIN"},
+
 	// A heater that has not come up to its target in the time the firmware allows: 201 is the
 	// bed's and 202 the print head's. There is no code whose subject is a "timeout" — the
 	// firmware's own answer to a heater that never arrives is this pair — which is why the
@@ -120,22 +137,30 @@ var dialogWordings = []dialogWording{
 	// The gcode wanted filament and the sensor sees none — the commonest dialog of all.
 	{fault: "804", sentence: "NO FILAMENT AT THE SENSOR. LOAD A SPOOL AND FEED IT IN"},
 
+	// **805 is the dialog an MK4 raises most often**: what the G-code was sliced for and what is
+	// loaded in the tool disagree, and the machine stops to ask somebody to change the spool or to
+	// say it is fine to carry on. It was left out of this table on a label read as "a MINI-only
+	// warning about what a gcode was sliced for", which is a different machine's dialog and the wrong
+	// reading: on this printer it is the wrong-filament prompt, and the operator met it as 13805.
+	{fault: "805", sentence: "THE WRONG FILAMENT IS LOADED. CHANGE OR CONFIRM THE SPOOL"},
+
 	// The spool in the machine is not the filament this print can use: 854 is the machine
-	// refusing a spool whose type its own hardware cannot print. It is the one row for the
-	// wrong-filament family on purpose — 805 is the same subject but it is a MINI-only warning
-	// about what a gcode was sliced for rather than about the machine, and a second row saying
-	// almost the same thing would be this table guessing at which of the two a person is looking
-	// at.
+	// refusing a spool whose type its own hardware cannot print.
 	{fault: "854", sentence: "THIS PRINT NEEDS ANOTHER FILAMENT TYPE. CHECK THE SPOOL"},
 
 	// Crash recovery: the head stopped against something and the firmware is asking what to do
 	// next. 809 to 812 are the four ways the firmware detects it (an axis too long, an axis too
-	// short, repeated collisions, homing impossible). 813 is a crash code whose subject is the
-	// toolchanger, so it is not here: see the file comment.
+	// short, repeated collisions, homing impossible).
 	{fault: "809", sentence: "THE HEAD HIT SOMETHING. CLEAR THE BED AND TRY AGAIN"},
 	{fault: "810", sentence: "THE HEAD HIT SOMETHING. CLEAR THE BED AND TRY AGAIN"},
 	{fault: "811", sentence: "THE HEAD HIT SOMETHING. CLEAR THE BED AND TRY AGAIN"},
 	{fault: "812", sentence: "THE HEAD HIT SOMETHING. CLEAR THE BED AND TRY AGAIN"},
+
+	// 813 is a crash as well, and its own subject is the toolchanger: the machine could not pick a
+	// tool up or put it back. It was left out of this table before, on the reasoning that it was not
+	// the same thing as the head hitting the bed — which is true and was the wrong conclusion: a
+	// failed tool change is a fault this table can describe, and saying so beats a number.
+	{fault: "813", sentence: "A TOOL CHANGE FAILED. CHECK THE TOOLCHANGER AND TRY AGAIN"},
 
 	// The MMU's own generic dialog: it is waiting on a person and only its screen says what
 	// for. Saying that much is honest; saying which MMU fault it is would be a guess.
@@ -150,8 +175,13 @@ var dialogWordings = []dialogWording{
 	{fault: "829", sentence: "THE SPOOL HAS RUN OUT. LOAD A NEW ONE TO CARRY ON"},
 }
 
-// dialogSentence is this module's sentence for one code, and false for a code the table does
-// not hold.
+// dialogSentence is this module's sentence for one code, and false for a code it has nothing to
+// say about: a row in the table when the fault itself is known, the family's sentence when the
+// family is, and nothing at all otherwise.
+//
+// The order is the point and it is why this is one function: a code with a row is never filed under
+// its family, so 816 stays "the print fan has stopped" and does not become "a filament problem"
+// because both start with an 8.
 func dialogSentence(code string) (string, bool) {
 	fault, ok := dialogFault(code)
 	if !ok {
@@ -164,7 +194,47 @@ func dialogSentence(code string) (string, bool) {
 		}
 	}
 
+	return dialogFamily(fault)
+}
+
+// dialogFamily is what can be said about a code this table holds no row for, from the family digit
+// of its fault — the Y of XXYZZ — and false for a family this module does not know.
+//
+// It is a family and it says so: "A TEMPERATURE FAULT" is a true statement about every 2xx code and
+// a person can act on it, and it does not pretend to be the fault itself. The alternative it replaces
+// was "PRINTER NEEDS YOU / CODE 13820", which told a person standing at the machine nothing they could
+// not already see, and the alternative it must not become is a guess at which member of the family it
+// is.
+//
+// 8xx is the family the firmware uses for the dialogs it raises about filament and material — what is
+// loaded, whether it matches the G-code, whether it reached the sensor — and that is how it is worded
+// here. Every 8xx fault this module does know is a row above and never reaches this function.
+func dialogFamily(fault string) (string, bool) {
+	if len(fault) != 3 || !isDigit(fault[0]) {
+		return "", false
+	}
+
+	switch fault[0] {
+	case '1':
+		return "A MECHANICAL FAULT. CHECK THE MACHINE AND TRY AGAIN", true
+	case '2':
+		return "A TEMPERATURE FAULT. CHECK THE HEATER AND ITS SENSOR", true
+	case '3':
+		return "AN ELECTRICAL FAULT. SWITCH OFF AND CHECK THE WIRING", true
+	case '4':
+		return "A CONNECTION FAULT. CHECK THE CABLES AND THE NETWORK", true
+	case '5':
+		return "A SYSTEM FAULT. RESTART THE PRINTER AND TRY AGAIN", true
+	case '8':
+		return "FILAMENT PROBLEM. CHECK WHAT IS LOADED AND THE SENSOR", true
+	}
+
 	return "", false
+}
+
+// isDigit reports whether one byte of a code is a digit this module can read a family from.
+func isDigit(character byte) bool {
+	return character >= '0' && character <= '9'
 }
 
 // dialogFault is the three digits of a firmware code that name the fault, and false for
