@@ -464,7 +464,7 @@ func (s State) Snapshot(at time.Time) Snapshot {
 		Name:       s.record.Name,
 		Connected:  s.record.Connected,
 		Retired:    s.record.Retired,
-		State:      textReading(s.tree, PathState),
+		State:      standingState(textReading(s.tree, PathState), textReading(s.tree, PathJobState)),
 		Nozzle:     Temperature{Now: numberReading(s.tree, PathNozzleTemp), Target: numberReading(s.tree, PathNozzleTarget)},
 		Bed:        Temperature{Now: numberReading(s.tree, PathBedTemp), Target: numberReading(s.tree, PathBedTarget)},
 		Material:   textReading(s.tree, PathMaterial),
@@ -491,6 +491,41 @@ func (s State) Snapshot(at time.Time) Snapshot {
 	snapshot.Job = jobOf(s.tree, snapshot.Connected, snapshot.Stale, snapshot.State)
 
 	return snapshot
+}
+
+// standingState is the word that describes the printer, made from the machine's own state and the job it
+// is holding when the two disagree.
+//
+// The operator's machine publishes a stop in `/job/state` and leaves `/state` at `IDLE`: measured on
+// 2026-12-10 after he stopped a print, the device reported `/state` `IDLE` with `/job/state` `STOPPED`,
+// job id 2134, running false. Keying the state off `/state` alone therefore made a stopped print
+// indistinguishable from one that had never started, and left the state table's own `STOPPED` row — with
+// its grey and its word — dead code. So the job's word is read too, on the narrow terms that keep it from
+// doing damage:
+//
+//   - **Only a stopped job is worth saying.** `FINISHED` on the job beside an idle machine is the ordinary
+//     end of a print, and every other job word describes a job the machine's word describes better.
+//   - **Only a resting machine word may be overruled.** `IDLE` and `READY` are the two words that mean
+//     "nothing is happening here", and they are exactly the two that hide a stop. A machine that says
+//     `ERROR` has something more specific to say, and a word this build has no reading of is doubt
+//     rather than silence.
+//   - **A live machine is never overruled.** `BUSY`, `PRINTING`, `PAUSED` and `ATTENTION` all have a job
+//     on the bed, so a `STOPPED` job beside one of them is a leftover from the print before it: a
+//     `PRINTING` machine with a stopped job is printing.
+//
+// A job word that is unknown leaves the machine's own word standing, which is the same choice `runningJob`
+// and `Terminal` make when the job says nothing.
+func standingState(machine, job Reading[string]) Reading[string] {
+	if !machine.Known || !job.Known || job.Value != StateStopped {
+		return machine
+	}
+
+	switch machine.Value {
+	case StateIdle, StateReady:
+		return job
+	}
+
+	return machine
 }
 
 // Job is what the printer last reported about its job.

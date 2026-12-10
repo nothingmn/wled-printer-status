@@ -190,6 +190,17 @@ type Frame struct {
 	// Reason names the rule that fired.
 	Reason Reason
 
+	// State is the machine's own word for what it is doing — `IDLE`, `BUSY`, `PAUSED` and the rest —
+	// and empty when the reading may not be presented as current or names a word this build does not
+	// know.
+	//
+	// It is not the Reason and not the colour: the reason says which rule fired, and this says what
+	// the printer said. A panel needs it because the colour cannot carry it — four states share the
+	// same amber — and because the word a person has to read (`PAUSED`) cannot be derived from a
+	// percentage. It is filled where the panel's own facts are filled, on the same condition: a state
+	// word from a printer that has gone quiet is not a word about now.
+	State string
+
 	// Panel is the detail a panel's optional lines draw — how long is left, the two heaters,
 	// the material and so on. A strip draws none of it and ignores the field entirely; it
 	// travels on the frame so that everything which draws a panel draws it from one statement
@@ -435,8 +446,19 @@ func Decide(snapshot printer.Snapshot, at time.Time, cfg Config) Frame {
 	// none of them, and neither does a terminal word read out of a silence. That is the same rule
 	// Percent keeps, one field over — a temperature from four minutes ago is not a temperature,
 	// and a panel is the last place to say otherwise.
-	if !staleAt(snapshot, at) {
+	current := !staleAt(snapshot, at)
+
+	if current {
 		frame.Panel = panelFacts(snapshot)
+	}
+
+	// The machine's own word travels beside those facts, and it keeps one rule more: a word a later
+	// reading could overturn is carried only while the reading is current — a panel must not go on
+	// saying `PAUSED` from a reading that went quiet — while a terminal word is a fact silence cannot
+	// retract, exactly as the rule above treats its colour. So a stopped machine that has gone quiet
+	// still says `STOPPED`, and a paused one that has gone quiet says nothing.
+	if snapshot.State.Known && (current || snapshot.Terminal()) {
+		frame.State = snapshot.State.Value
 	}
 
 	switch {

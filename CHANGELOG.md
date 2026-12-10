@@ -10,6 +10,41 @@ refusal. Name the route and the setting key, never a function or a file.
 A change that has landed but has not been released sits under `Unreleased` at
 the top, and `version:` in `module.yaml` is the newest released heading below it.
 
+## 0.12.1 — 2026-12-10
+
+**A paused printer says so on the panel.** No option is added, no route, no port and no egress entry:
+`module.yaml` differs from 0.12.0 in its `version:` line alone, the store schema is unchanged, and the
+browser bundle is the one 0.12.0 ships. What changes is what a panel draws with the facts it already had.
+
+- **`PAUSED` and `STOPPED` are drawn on a matrix, held still.** The four states that share the amber —
+  idle, busy, paused and attention — could not be told apart by colour, and the state table's own word for
+  each of them is empty, so a paused machine looked exactly like an idle one. A paused printer now says
+  `PAUSED` with its percentage on one line (`PAUSED 34%`), or `PAUSED` alone when the module has no
+  percentage it may present; a stopped one says `STOPPED` the same way. The words stand where the print's
+  name stands, so a layout with the name line switched off keeps the picture it has always drawn.
+- **The rotation stops for those two words.** The statement is not one turn of the percentage-and-name
+  rotation: it holds for as long as the machine stays paused or stopped, because a word that appeared one
+  turn in three would read as a fault. Everything else about the panel is untouched — a printing panel
+  still rotates its percentage and its job name, and the bar, the optional lines and the dialog behave
+  exactly as they did.
+- **No word for the states whose picture is the better answer.** `PRINTING`, `IDLE`, `BUSY`, `READY` and
+  `FINISHED` are given no statement at all: a green bar filling, or a wall of the colour the operator
+  chose, says more than the word would.
+- **A paused machine with no spool says `PAUSED`, not `NO FILAMENT`.** The pause is the fact about the
+  machine in front of him and the one he just caused; the filament line is still there the moment he
+  resumes. A dialog still outranks both.
+- **`STOPPED` is read from the job the machine is holding.** The machine publishes a stop in its job record
+  and leaves its own state at `IDLE`, so a stopped print used to be indistinguishable from one that had never
+  started — and the state table's own `STOPPED` row was never reached. The module's state is now decided from
+  both words: an `IDLE` or `READY` machine whose job says `STOPPED` reads `STOPPED`, with its grey and its
+  word. A live machine is never overruled — a `PRINTING`, `BUSY`, `PAUSED` or `ATTENTION` machine keeps its
+  own word whatever its job record still says — an `ERROR` keeps its own too, and an idle machine holding no
+  job is still idle.
+- **The panel's word is carried only while it may be trusted.** A paused machine whose readings have gone
+  quiet says nothing rather than repeating `PAUSED` from a reading minutes old, which is the same rule the
+  heaters, the material and the percentage keep. A stopped word is the exception, as it is for the colour:
+  silence cannot un-stop a job.
+
 ## 0.12.0 — 2026-12-10
 
 **As much as the module truthfully knows, while it knows it.** No option is added, no route, no port and

@@ -1,5 +1,5 @@
-// The pre-print statement: what a panel says while the printer has taken a job and has not begun
-// printing it yet.
+// The panel's statement: what it says while the printer has taken a job and has not begun printing
+// it yet, and what it says when the machine has paused or stopped.
 //
 // # The symptom this answers
 //
@@ -12,13 +12,32 @@
 //
 // # What it says, and in what order
 //
-//  1. **A material mismatch** when the loaded material and the file's disagree: two lines, `<X>
+//  1. **`PAUSED`**, when the machine is paused, with the percentage beside it when this build has
+//     one: `PAUSED 34%`, or `PAUSED` alone when there is no reading it may present. `STOPPED` gets
+//     the same treatment, because it is the other state whose wall says nothing. These two words are
+//     the whole statement: no file name, no guess at why.
+//  2. **A material mismatch** when the loaded material and the file's disagree: two lines, `<X>
 //     LOADED` and `FILE SAYS <Y>`. It is written as two facts and not as a verdict — no "wrong
 //     filament", no "check the spool" — because the file's material is read out of a file name by a
 //     heuristic (below) and a false positive must not read as an accusation.
-//  2. **Heating**, otherwise, when the nozzle has not reached its target: `HEATING TO 240` and `FOR
+//  3. **Heating**, otherwise, when the nozzle has not reached its target: `HEATING TO 240` and `FOR
 //     FLEX`. That is what the machine is doing, in the machine's own numbers.
-//  3. **Nothing**, otherwise: the panel keeps the picture it has always drawn.
+//  4. **Nothing**, otherwise: the panel keeps the picture it has always drawn.
+//
+// `PRINTING`, `IDLE`, `BUSY`, `READY` and `FINISHED` are given no word at all, and that is a rule
+// rather than an omission: on each of those the picture is the better answer — a green bar filling,
+// or a wall of the colour the operator chose — and a word would replace that with less of it.
+//
+// # Why paused and stopped, and nothing else
+//
+// The four states that share the amber are `IDLE`, `BUSY`, `PAUSED` and `ATTENTION`, and a panel
+// cannot tell them apart: the colour is the same, and the state table's word for each is empty by
+// default. Two of the four are already answered by this package's picture — `BUSY` at 0 % is the
+// waiting amber and `ATTENTION` is a dialog — and `IDLE` is the one situation where a wall of amber
+// and nothing else is the truth. `PAUSED` and `STOPPED` are the two left over: a machine that stopped
+// on his instruction or of its own accord, showing a colour that means four things. That is the
+// report this branch answers — he loaded filament, paused the print, and every light said amber and
+// nothing said paused.
 //
 // # The parse, and its limits
 //
@@ -45,6 +64,8 @@ package render
 import (
 	"strconv"
 	"strings"
+
+	"github.com/nothingmn/wled-printer-status/internal/printer"
 )
 
 const (
@@ -83,6 +104,12 @@ const (
 	// the bed is not waiting for filament to start anything.
 	waitingNoFilament = "NO FILAMENT"
 	waitingLoadIt     = "LOAD IT TO START"
+
+	// The two words for a machine that is not printing: the print is either still on the bed and
+	// waiting on a person to resume it, or over because somebody stopped it. With a percentage beside
+	// them when there is one, they are the whole statement — no file name, and no guess at why.
+	waitingPaused  = "PAUSED"
+	waitingStopped = "STOPPED"
 )
 
 // waitingMaterials is the finite list of materials this build will name from a file name: the
@@ -101,17 +128,22 @@ var waitingMaterials = []string{
 //nolint:gochecknoglobals // one closed list, read and never written.
 var waitingCompositeSuffixes = []string{"-CF", "CF"}
 
-// Waiting is what a panel says instead of the print's name while the printer has taken a job and is
-// not printing it yet, and false when the panel should keep the picture it has.
+// Waiting is what a panel says instead of the print's own picture, and false when the panel should
+// keep the picture it has.
 //
-// It answers from the frame alone — the reason, the material the printer reported, the job's name and
-// the nozzle's two numbers — and reads no clock and no state, so the same frame always says the same
-// thing. It reads only `ReasonStarting`: that is the reason Decide gives every live job whose fill
-// reaches no LED, which is exactly the printer at `BUSY`, and the operator's filament change was a
-// `BUSY` at 0 %. A `BUSY` with progress on it is a printer working, and it keeps its ordinary
-// picture. A dialog never reaches here at all — Decide answers `ReasonDialog` before it sets a
-// progress reason, and the panel draws the dialog's own words first.
+// It answers from the frame alone — the machine's state word, the reason that decided the frame, the
+// percentage, the material the printer reported, the job's name and the nozzle's two numbers — and
+// reads no clock and no state, so the same frame always says the same thing.
+//
+// The order is the ladder: a paused or stopped machine first, because that is a fact about the whole
+// job rather than about one of its stages; then a material mismatch; then no filament; then heating;
+// then nothing. A dialog never reaches here at all — Decide answers `ReasonDialog` before it sets a
+// progress reason, and the panel draws the dialog's own words before it asks this.
 func (f Frame) Waiting() ([]string, bool) {
+	if lines, ok := f.halted(); ok {
+		return lines, true
+	}
+
 	// Two reasons answer here, and they are the same fact twice: a live job the light may not fill.
 	// `starting` is a job whose progress this build can present and whose fill has not reached an
 	// LED; `progress-unknown` is a job whose progress it cannot present at all — the frame where the
@@ -160,6 +192,55 @@ func (f Frame) Waiting() ([]string, bool) {
 	}
 
 	return nil, false
+}
+
+// halted is the statement for a machine that is not printing: a print paused where it stands, or one
+// that was stopped.
+//
+// It reads the frame's own state word rather than its reason, and that is the point of the field: a
+// paused print arrives as `ReasonPausedFrozen` when this build has a percentage it may present and as
+// `ReasonProgressUnknown` when it has not, and both are the same sentence to the person standing in
+// front of the machine. The word is carried only on a frame whose readings may be presented as
+// current — Decide fills it where it fills the panel's own facts — so a printer that has gone quiet
+// says nothing rather than repeating the last word it said.
+//
+// Everything else answers nothing, deliberately. `PRINTING` has a green bar filling, `BUSY` has the
+// waiting amber this package's other statements speak in, `ATTENTION` has a dialog, and `IDLE`,
+// `READY`, `FINISHED` and `ERROR` are a wall of their own colour that means exactly one thing. A word
+// on any of those would take information off the panel and put less back.
+func (f Frame) halted() ([]string, bool) {
+	switch f.State {
+	case printer.StatePaused:
+		return haltedLines(waitingPaused, f.Percent)
+	case printer.StateStopped:
+		return haltedLines(waitingStopped, f.Percent)
+	case printer.StateIdle, printer.StateReady, printer.StatePrinting, printer.StateBusy,
+		printer.StateFinished, printer.StateAttention, printer.StateError, printer.StateUnknown:
+		return nil, false
+	}
+
+	return nil, false
+}
+
+// haltedLines is one word and its percentage as the panel draws them: on one line when the two fit
+// together — `PAUSED 34%` — and as two lines when they do not, the word first.
+//
+// The two words this build says make at most twelve characters, so the joined line always fits and
+// the split is a guard rather than a picture anybody sees today. It is written out anyway: the
+// alternative is a word and a number that silently stopped fitting together, which would be a panel
+// that dropped the percentage or refused the statement, and neither is what a person needs from it.
+func haltedLines(word string, percent int) ([]string, bool) {
+	if percent < 0 {
+		return waitingWithinBudget([]string{word})
+	}
+
+	digits := strconv.Itoa(percent) + "%"
+
+	if lines, ok := waitingWithinBudget([]string{word + " " + digits}); ok {
+		return lines, true
+	}
+
+	return waitingWithinBudget([]string{word, digits})
 }
 
 // waitingWithinBudget is the lines when each of them fits the panel's width and there are no more

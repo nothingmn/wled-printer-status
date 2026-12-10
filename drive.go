@@ -1406,14 +1406,17 @@ func (w *writer) publishPixels(pixels []wled.RGB, width, height int) {
 }
 
 // drawablePanel reports whether a frame should be drawn as a composed picture: a panel, a layout
-// that draws something of its own, and a frame that is about a job in progress.
+// that draws something of its own, and a frame that is about a job in progress or one that has a
+// word to say.
 //
-// All three, and the third is not decoration. A panel's resting picture — idle, finished, stopped,
-// an error, a printer that has gone quiet — is the state colour filling it, which is what the
-// operator has been looking at and what reads from across a room; the layout is the picture of a
-// print in progress, where a bar and a number mean something. It is also what keeps the controller
-// off realtime for the rest of the day: a composed frame is held live, and there is no reason to
-// hold a light live to show one colour.
+// All three, and the third is not decoration. A panel's resting picture — idle, finished, an error,
+// a printer that has gone quiet — is the state colour filling it, which is what the operator has been
+// looking at and what reads from across a room; the layout is the picture of a print in progress,
+// where a bar and a number mean something. It is also what keeps the controller off realtime for the
+// rest of the day: a composed frame is held live, and there is no reason to hold a light live to show
+// one colour. A paused or stopped machine is the exception, and it is the reason this release exists:
+// its one colour says nothing about which of four things happened, so the word it says is worth
+// holding the light for.
 func (w *writer) drawablePanel(frame render.Frame) bool {
 	return drawsComposed(frame, w.panelOf(), w.composing())
 }
@@ -1470,7 +1473,26 @@ func (w *writer) clock() (*time.Location, bool) {
 // rule rather than by a copy of it. A picture composed on the Overview from a rule the painter does
 // not use is a thumbnail that disagrees with the light, which is the one thing it must never do.
 func drawsComposed(frame render.Frame, geometry panel, shape layout) bool {
-	return geometry.matrix() && shape.draws() && aboutAJob(frame)
+	if !geometry.matrix() || !shape.draws() {
+		return false
+	}
+
+	if aboutAJob(frame) {
+		return true
+	}
+
+	// A machine that has paused or stopped shows one colour across the whole wall, so there is no
+	// picture in it to lose: the word is the only thing a panel can say, and it is a picture of its
+	// own. It stands where the job's name stands — panelPicture.waitingStatement is the one place
+	// that decides — so a layout with the name line switched off keeps the resting colour it has
+	// always drawn rather than a panel composed into a blank one.
+	if shape.name {
+		_, said := frame.Waiting()
+
+		return said
+	}
+
+	return false
 }
 
 // shapeOf is what this writer draws on, as GET /frames needs it: the geometry the controller

@@ -1097,11 +1097,14 @@ func (p panelPicture) draw(geometry panel) ([]wled.RGB, error) {
 		return nil, err
 	}
 
-	// What the printer is waiting on, when it has taken a job and has not begun it: the material in
-	// the head against the material the file names, or the temperature the nozzle is climbing to.
-	// It is drawn where the picture's own row would have been, as two centred lines, and it replaces
-	// the digits and the name — `0%` is a number about nothing and a file name is not what a person
-	// standing at a machine in a filament change needs to read. The three cases are
+	// What the panel says in place of the picture's own text: `PAUSED` or `STOPPED` with its
+	// percentage when the machine has stopped, and while it has taken a job and not begun it, what
+	// it is waiting on — the material in the head against the material the file names, or the
+	// temperature the nozzle is climbing to. It is drawn where the picture's own row would have
+	// been, as centred lines, and it replaces the digits and the name — `0%` is a number about
+	// nothing and a file name is not what a person standing at a paused machine needs to read. It
+	// replaces the rotation too: one line, held, for as long as the machine is in that state, because
+	// a word that appeared one turn in three would read as a fault. The cases are
 	// render.Frame.Waiting's; a dialog never reaches here, because it is drawn above this and takes
 	// the whole panel.
 	if lines, ok := p.waitingStatement(bands); ok {
@@ -1138,12 +1141,14 @@ func (p panelPicture) draw(geometry panel) ([]wled.RGB, error) {
 	return picture, nil
 }
 
-// waitingStatement is the lines a panel says while the printer has taken a job and has not begun it,
-// and false when it should draw the picture it always has.
+// waitingStatement is the lines a panel says in place of the picture's own text, and false when it
+// should draw the picture it always has.
 //
 // A layout that draws no name is not given them. The statement stands where the print's name stands,
 // and somebody who switched the name off asked for a picture of a bar and a percentage: a panel that
-// started spelling sentences at him would be a different screen, not a better one.
+// started spelling sentences at him would be a different screen, not a better one. That is also what
+// keeps a paused or stopped panel on its resting colour for such a layout — drawsComposed asks the
+// same question before it composes one.
 //
 // A band too short for both lines says the first of them, whole, rather than a clipped second. The
 // first line is the fact and the second is the comparison, and a comparison with its other half cut
@@ -1905,14 +1910,18 @@ func glyphsThatFit(width, scale int) int {
 // aboutAJob reports whether a frame is one the layout composes a picture for: a live job's
 // picture, or a dialog the machine is waiting on a person for.
 //
-// Everything else — idle, ready, finished, stopped, an error, an unknown word, a printer that has
-// gone quiet — is the panel's resting colour, and the layout does not touch it. That is deliberate
+// Everything else — idle, ready, finished, an error, an unknown word, a printer that has gone
+// quiet — is the panel's resting colour, and the layout does not touch it. That is deliberate
 // on two counts: the resting picture is the one the operator approved and the one he reads from
 // across a room, and the composed picture is the only one that has to be held live over DDP, so
 // keeping it to the jobs in progress keeps the controller on its own segments for the rest of the
 // day. A dialog is the exception, and it earns it: it is not a resting colour but a machine that
 // has stopped to ask something, it lasts as long as somebody leaves it unanswered, and the one
 // thing a person walking past needs is what it says — which a panel can only show as pixels.
+//
+// A paused or stopped machine earns the same exception by the other route, and it is asked for in
+// drawsComposed rather than here: its reason is a live job's (`paused-frozen`, `progress-unknown`) or
+// none at all (`not-a-live-job`), and what makes it a picture is that it has a word to say.
 func aboutAJob(frame render.Frame) bool {
 	switch frame.Reason {
 	case render.ReasonProgress, render.ReasonStarting, render.ReasonPausedFrozen, render.ReasonProgressUnknown,
