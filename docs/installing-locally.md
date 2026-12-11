@@ -5385,7 +5385,8 @@ machine is idle and the word goes with it. Anyone who wants to watch it has a sh
 **The bound has a number now: two seconds into a dialog and one second out of one, on the operator's own
 lights.** §19 recorded both directions as unmeasured — truly, because the printer held its dialog through that
 whole window — and the measurement that answers it was taken afterwards and never written down, so a reader
-met a claim the file denied. It was taken on `0.12.0` and `0.12.1`, on the day §24 records.
+met a claim the file denied. It was taken on the day §24 records, and it is the same window §20 already
+prints a clear from.
 
 **What was sampled, and how often.** One reading a second of every surface, run by hand from the operator's
 seat — his own loop against the same pages a person would open, not a number the module reports about itself.
@@ -5401,6 +5402,11 @@ on the tick after it happened, not at the moment it happened.
 | a dialog was raised | `15:14:44` | `15:14:46`, both lights the error colour | **2 s** |
 | the dialog cleared | `15:15:04` | `15:15:05`, both lights correct | **1 s** |
 | a dialog was raised, before the fixes | `14:34:48` | `14:35:03`, the module red | **15 s** |
+
+**The clear in the second row is the one §20 prints, and its transcript says more than the row does.** §20
+has the lights correct at `15:15:05`, red again at `15:15:07` and settled at `15:15:10`; the one second is how
+long the light took to be right, not how long it stayed right, and that relapse is the defect `0.10.3` fixed.
+The direction into a dialog has no such caveat in the window that was sampled.
 
 **The fifteen is the defect §19 was written about, to the second.** It is the period of the old fifteen-second
 device read, caught with the event at the start of one; the telemetry-stream read that release added is what
