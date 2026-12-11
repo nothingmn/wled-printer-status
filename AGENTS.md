@@ -54,7 +54,7 @@ Everything odd about this repository follows from that one sentence:
 | --- | --- |
 | `main.go` | **The process.** It does the handshake, answers the lifecycle set, reads the settings, serves `GET /wled-printer-status`, `GET /status`, `POST /preview-finished`, `POST /preview-pattern` and `POST /preview-frame`, mounts the routes in `bindingsapi.go`, and builds the three things below from those settings: a `printer.Source`, a `writer` and a `driver`. The `observe` grant in the manifest is what lets it read the printer as itself. |
 | `drive.go` | **The join.** A `driver` turns each snapshot into a `render.Frame` and hands it to a latest-wins `writer`, which owns the one-minute heartbeat, the doubling failure backoff, the one-line-per-transition log, and both paint shapes — a flat run for a strip, tiling rectangles for a panel. One `writer` per binding; the writers on one controller share its door. Package `main`. |
-| `bindings.go` | **The topology.** A `binding` is (printer, controller, segment) — the unit the operator's decision of 2026-11-18 made, replacing one-controller-per-printer. `bindings.check` refuses a set that names one printer twice, one segment twice, or a whole controller beside any other binding on it; `bindings.controllers` groups a checked set by controller, which is what a watch is built from. Package `main`. |
+| `bindings.go` | **The topology.** A `binding` is (printer, controller, segment) — the unit the operator's decision of 2026-11-18 made, replacing one-controller-per-printer. `bindings.check` refuses a set that names one segment twice, or a whole controller beside any other binding on it — a printer may sit on several lights, so a repeated printer is not refused; `bindings.controllers` groups a checked set by controller, which is what a watch is built from. Package `main`. |
 | `live.go` | **The change that lands without a restart.** `runner` owns the one watch this process runs and the checked set it was built from, and is the only thing that replaces either. `apply` holds a whole set to `bindings.check` before it touches the running watch and puts the old one back if the new one cannot be built, so a refused edit never leaves a dark light; `revise` reads the set in force and builds its replacement under one lock, so a delete beside an add means one thing rather than two. It holds the schedule and the layout the next build will use, and the string `GET /bindings` answers with when asked where the set came from. A stop waits for a writer to give a borrowed segment back rather than only cancelling it — the next writer to borrow that segment would otherwise capture this module's own bar as the operator's original state. Package `main`. |
 | `bindingsapi.go` | **The editor's surface.** `api.mount` adds the eight routes a screen would call: `GET /bindings` and `POST /bindings`, `GET`, `PUT` and `DELETE /bindings/{id}`, `GET /printers`, and `GET /controllers` and `GET /controllers/{name}`. Every write goes through `runner.revise`, which is why a change takes effect in the writer already talking to the controller and costs one turn of the light's own frame. Nothing here saves anything — the settings belong to the host and a module cannot write them back, so a change made through these routes is lost at the next restart — and nothing here draws a screen, because the host builds no form out of a module's routes. Package `main`. |
 | `schedule.go` | **The brightness through the day.** `brightness_schedule` is a list of windows and `timezone` is the zone they are judged in; this file reads both, refuses a window or a zone it cannot act on by naming the line and the field, and answers "which brightness at this instant". It exists because of one trap worth a file: the process's clock is the container's, which is UTC, and the operator is seven hours behind it. Package `main`. |
@@ -106,8 +106,8 @@ build go test ./... -count=1
 build gofmt -l .
 ```
 
-`gofmt -l .` printing any path is a failure. Today there are **473 tests**: 358 in the root package, 24 in
-`internal/printer`, 21 in `internal/render`, 43 in `internal/wled`, 14 in `internal/ddp`, 6 in
+`gofmt -l .` printing any path is a failure. Today there are **589 tests**: 427 in the root package, 38 in
+`internal/printer`, 48 in `internal/render`, 49 in `internal/wled`, 14 in `internal/ddp`, 6 in
 `internal/matrix` and 7 in `internal/text`. That number is a fact about this commit, not a target — update it here when it
 changes, and never quote it without re-running.
 
@@ -336,9 +336,10 @@ saying `PRINTING` is one line at the start of the hour and none during it. Do no
 line per tick: the route answers the present tense, and the tests count the lines.
 
 **5.12 One segment, one binding — and the refusal happens before a client is built.**
-A binding is (printer, controller, segment). One printer appears in at most one binding; one
-segment is driven by at most one binding; a controller may carry several; and a controller that
-holds no named segments carries exactly one, because the whole light is then one display.
+A binding is (printer, controller, segment). One segment is driven by at most one binding; a
+printer may appear in several, one per light, which is the multi-room case; a controller may
+carry several; and a controller that holds no named segments carries exactly one, because the
+whole light is then one display.
 `bindings.check` enforces that, and `watch.start` calls it before it builds a client, so a mistake
 is a sentence the operator reads on the instance rather than two writers overwriting each other on
 a controller at the rate of a tick. Two costs ride with the rule and neither is avoidable from here:
@@ -431,6 +432,12 @@ light that is wrong while looking healthy.
   two guards, because the cost of the mistake is somebody's desk light dimming at eight in the evening for a
   reason nobody on that desk can see. `TestABorrowedSegmentIsNeverGivenABrightnessByTheSchedule` crosses a
   window's edge under a borrowing writer and asserts zero brightness and power writes.
+
+**5.15 The error-code wording is ours, not Prusa's.** `prusa3d/Prusa-Error-Codes` is GPL-3.0 and this
+module is MIT, so a sentence copied from that table — or paraphrased closely enough to be one — would make
+the declared licence false. The numbers are facts; the words are ours.
+`TestDialogWordingIsNotThePublishedTable` compares our table against a copy of the published one when
+`PRUSA_ERROR_CODES_TABLE` points at it, and skips in CI, so the rule is enforced but not automatically.
 
 ## 6. The supervision you live inside
 

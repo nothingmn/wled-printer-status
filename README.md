@@ -485,8 +485,8 @@ build go test ./... -count=1
 build gofmt -l .
 ```
 
-`gofmt -l .` prints nothing when the tree is formatted. As of this commit there are **473 tests** — 358 in
-the root package, 24 in `internal/printer`, 21 in `internal/render`, 43 in `internal/wled`, 14 in
+`gofmt -l .` prints nothing when the tree is formatted. As of this commit there are **589 tests** — 427 in
+the root package, 38 in `internal/printer`, 48 in `internal/render`, 49 in `internal/wled`, 14 in
 `internal/ddp`, 6 in `internal/matrix` and 7 in `internal/text` — and they pass without touching a network
 or a real controller:
 the light and the printer are both faked in the tests that need one, and the ones about a minute-long
@@ -615,7 +615,7 @@ it first.
 
 ```bash
 docker exec prusa_connect /prusa_connect module add \
-  github.com/nothingmn/wled-printer-status@0.9.0 \
+  github.com/nothingmn/wled-printer-status@0.12.1 \
   -from /config/config.d/wled-release-987fb81 \
   -settings /config/config.d/wled-settings-987fb81.json -approve
 
@@ -630,7 +630,7 @@ comes back with it, which is why this is one restart and not one per module.
 
 | read | what it says |
 |---|---|
-| `GET …/status` | the `build` block names what is actually running: `{"version":"0.9.0","contract":1,"store_schema":10,…}` |
+| `GET …/status` | the `build` block names what is actually running: `{"version":"0.12.1","contract":1,"store_schema":10,…}` |
 | `GET /api/v1/readiness` | `serving` equals `declared`, and this module's own line is `ready` |
 | `GET …/status` again | one entry per binding, each with `last_send.ok: true`, so both lights were written |
 | `GET /api/v1/modules/com.github.aux.nothingmn.wled-printer-status/ui/` | the module's own page, served from the bundle you just installed |
