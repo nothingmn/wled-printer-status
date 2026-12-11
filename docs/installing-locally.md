@@ -5380,6 +5380,53 @@ follows from where the word comes from: it is decided from the job record, and o
 machine is idle and the word goes with it. Anyone who wants to watch it has a short window after a stop, and
 `GET /status` is where to see whether the record is still there.
 
+## 25. The ten-second bound, measured
+
+**The bound has a number now: two seconds into a dialog and one second out of one, on the operator's own
+lights.** §19 recorded both directions as unmeasured — truly, because the printer held its dialog through that
+whole window — and the measurement that answers it was taken afterwards and never written down, so a reader
+met a claim the file denied. It was taken on `0.12.0` and `0.12.1`, on the day §24 records.
+
+**What was sampled, and how often.** One reading a second of every surface, run by hand from the operator's
+seat — his own loop against the same pages a person would open, not a number the module reports about itself.
+Each tick read the printer's `/state` and its `/dialog/code`, the module's frame colour and the reason it gives
+for it, the panel's own segment in `/json/state`, `/json/info`'s `live`, and the strip's segment in its own
+`/json/state`. At one reading a second every figure below is whole seconds and no finer, and a change is caught
+on the tick after it happened, not at the moment it happened.
+
+**Four figures, with their times.**
+
+| what happened | the machine did it | the lights said so | how long |
+|---|---|---|---|
+| a dialog was raised | `15:14:44` | `15:14:46`, both lights the error colour | **2 s** |
+| the dialog cleared | `15:15:04` | `15:15:05`, both lights correct | **1 s** |
+| a dialog was raised, before the fixes | `14:34:48` | `14:35:03`, the module red | **15 s** |
+
+**The fifteen is the defect §19 was written about, to the second.** It is the period of the old fifteen-second
+device read, caught with the event at the start of one; the telemetry-stream read that release added is what
+turned the same event into two. A reader who wants both directions in one line has them: **two seconds in, one
+second out**, against **fifteen seconds in** before the stream.
+
+**The surfaces agreed at the change, not only at rest.** With the dialog open, the panel's own segment, the
+strip's segment and the frame colour the module reported all read `200,0,0`; the strip's `/json/state` segment
+2 moved from `[[210,165,0]]` to `[[200,0,0]]` and back when the dialog cleared. That is worth recording because
+those are three different owners — the module decides the colour, the panel's segment is rewritten when the
+colour moves, the strip is a device that was sent one — and a bound only one of them met would look the same
+from a single sample.
+
+**This supersedes §19, which was honest when it was written.** Nothing here contradicts that section's finding:
+the printer did hold its dialog through the window it sampled, and a bound cannot be measured in a direction
+the machine never travels. What changed is the evidence, not the record — so the correction is a section of
+its own that names the one it corrects, which is the only way this file is allowed to change its mind.
+
+**The paused and stopped statements got their own confirmation the same day, and it was the operator's eye**
+(§24): he read `stop`, `pause` and the wrong filament off the wall after the `0.12.1` install. What is still
+unmeasured is narrower than a bound and is not about time at all: **why a light shows what it shows once a
+person is looking at a panel rather than at a sample.** A sample says the strip's segment holds `200,0,0`; it
+cannot say that a person standing there reads a word rather than a colour, or that the word held across the
+turn it was drawn on. That is the operator's report and the tests' pixel counts, and this measurement does not
+stand in for either.
+
 ## Two facts a reader has to know
 
 - **Installing restarts the core.** `module add` writes the record; a core that is already answering read
