@@ -1,25 +1,34 @@
-# Handoff — wled-printer-status
+# Handoff — wled-printer-status, `0.12.1`
 
-Written 2026-11-19 by the wave that shipped and installed **`0.5.0`** (`572cc61`, tag `v0.5.0`) on the
-operator's two lights — the release that puts every screen on one design system mapped onto the host's own
-variables, and the Lights screen at three levels with a light that can be ignored. Everything the module
-had by `0.2.0` is still here and still proved on the lights: seven screens, the moment and state tables, a
-layout per binding, several lights showing one printer, and the presets, identify and preview routes.
-**Read this first, then `AGENTS.md`, then `docs/product-requirements.md`.** This document is meant to
-stand alone: if something is missing from it, the incoming agent has no other context.
+**Written 2026-12-10, the day `0.12.1` was installed and the operator watched it on the wall.** This file
+replaces the `0.5.0` handoff it used to be; nothing in it is carried over from that one without being
+re-read against the tree, the running instance, or `docs/installing-locally.md`. It is meant to stand alone:
+if you need something that is not here, the documents in §10 or the tree have it, and where neither does,
+this file says so rather than filling the gap.
 
-The nine backend items this file used to list as *built as design, not code* are code now, deployed, and
-proved on the two lights. What is genuinely open is a short list at the end of §5 — read that before
-believing anything is finished.
+Read this, then `AGENTS.md`, then `docs/product-requirements.md`. `docs/installing-locally.md` is the
+run-by-run record — twenty-four sections: the install mechanics first, then one per release from `0.4.0` to
+`0.12.1`, and the operator's own reading of the wall at the end — and it is where every claim below can be
+checked against the command that produced it.
 
 ---
 
 ## 1. What this is
 
-A **Prusa Connect service module** in Go that reads 3D printers through the local Connect instance and
-drives WLED lights: a colour for state, a fill for progress, words on a matrix panel, and one of the
-light's own presets for a moment. It publishes (or is about to) to the Prusa Plugin Marketplace as an
-early beta. The point of it is a light somebody walks past, not a screen somebody opens.
+A **Prusa Connect service module** in Go that reads printers through the local Connect instance and drives
+WLED lights: a colour for the state, a fill for the progress, words on a matrix panel, and one of the light's
+own presets for a moment. It has two halves shipped as one directory — a **binary** the host runs as a child
+process on stdio, and a **Svelte bundle** the host serves as the module's own pages under Settings,
+Extensions.
+
+The configuration lives in **the module's own store**, edited by that bundle through the module's routes. The
+manifest declares five settings and all five are light addresses; there is no settings block to fill in.
+That is why the UI is not a convenience: it is the only editing surface.
+
+The product sentence is unchanged since the first design: **a light somebody walks past, not a screen
+somebody opens.** Everything odd about the code follows from it. A panel is 16,384 pixels this module draws
+and pushes a second at a time; a controller takes a small number of writes a second and is usually shared
+with somebody's lighting; and neither the printer nor the controller is obliged to answer.
 
 ## 2. Where everything is
 
@@ -27,35 +36,97 @@ early beta. The point of it is a light somebody walks past, not a screen somebod
 |---|---|
 | Build host | `kevin`, `10.0.0.160`, RHEL 9 — `ssh -o BatchMode=yes robchartier@10.0.0.160 '<cmd>'` |
 | Repository on the host | `/home/robchartier/prusa/wled-printer-status`, branch `main` |
-| Public remote | `github.com/nothingmn/wled-printer-status` |
-| Connect instance | Docker container `prusa_connect`; module CLI is `docker exec prusa_connect /prusa_connect module …` |
-| Module routes | `http://10.0.0.160:8080/api/v1/modules/com.github.aux.nothingmn.wled-printer-status/…` — **the `.aux.` matters, omit it and you get a 404** |
-| Module's own store | `/config/config.d/module-data/wled-printer-status/config.json`, **schema version 8** — written by `0.5.0`; a `0.4.0` build refuses it, so a rollback carries the store too |
-| Panel | `morpheus` `http://10.0.0.136` — 256 × 64, 16,384 pixels, WLED `14.7.0-mdev` |
-| Strip | `CyberDesk` `http://10.0.0.253` — 48 LEDs, six named zones, WLED `16.0.1` |
-| The running release | `/config/config.d/wled-release-572cc61` (built from `572cc61`, version `0.5.0`) |
-| The way back | `/home/robchartier/wled-rollback/` — `ROLLBACK-c3ce253.md` and its archive (`0.4.0`) are the step back from what runs, and it has **both halves**: the `module add` line and the schema-7 store copy |
-| Device backups | `/home/robchartier/wled-backups/<device>-<timestamp>/`; the pre-install copies of all three lights are in `wled-rollback/lights-0.4.0-c3ce253-20261119T224944Z/` |
-| Signing key | `/home/robchartier/.prusa-signing/wled-printer-status/signing-key.pem`, `0600` in a `0700` dir — **never copy, print or commit it** |
+| Public remote | `github.com:nothingmn/wled-printer-status` |
+| Connect instance | Docker container `prusa_connect`; the module CLI is `docker exec prusa_connect /prusa_connect module …` |
+| Module routes | `http://10.0.0.160:8080/api/v1/modules/com.github.aux.nothingmn.wled-printer-status/…` — **the `.aux.` matters; omit it and every route answers 404** |
+| Module's own store | `/config/config.d/module-data/wled-printer-status/config.json`, **schema 10** |
+| The settings document | `/config/config.d/wled-settings-4e93d67.json`, 157 B — the five slots `light1_address` … `light5_address`, unchanged since `0.10.1` because the options have not changed |
+| The running release | `/config/config.d/wled-release-42394bd` — ten files plus `checksums.txt`, built from `42394bd`, version `0.12.1` |
+| Panel | `morpheus`, `http://10.0.0.136` — 256 × 64, 16,384 pixels; driven whole (segment −1) |
+| Strip | `CyberDesk`, `http://10.0.0.253` — 48 LEDs in six named zones; this module borrows **segment 2** |
+| The way back | `/home/robchartier/wled-rollback/0.12.1-42394bd/` — holds `0.12.0`, its `SHA256SUMS` lists 24 entries and all 24 verified |
+| Device backups | `/home/robchartier/wled-backups/<device>-<timestamp>/`, one directory per light per act |
+| Signing key | `/home/robchartier/.prusa-signing/wled-printer-status/signing-key.pem`, `0600` inside a `0700` directory — **never copy it, print it, or commit it** |
 
-**State at the time of writing:** the tree is clean at `572cc61`, level with `origin/main`. **The deployed
-release is `0.5.0`**, built from `572cc61` and staged at `/config/config.d/wled-release-572cc61`; its
-`linux_amd64` binary hashes to
-`7760db0f4cf4bcb65fdbf2eefee6fd0ff3eedece10cc8fe6a7bf7ed64be310b8`, its bundle `ui/index.js` to
-`2b664c212b22bb1ccfe31d149d81b96364499bc9aaa44677a9d197065b2a5a40` (289,611 B) and its catalogue
-`ui/locales/en.json` to `6517b85fdda0a296a351d4f2ca8ea184dc8d0e0402ee755de70ef78f51a1d8c9` (54,014 B) —
-and all three were read back off the host, not assumed. The UI was **rebuilt from `git archive HEAD`**;
-the bundle it replaced was `5ab9236c…`. `svelte-check` gave **0 errors and 0 warnings** on that source,
-and `go build ./...`, `go vet ./...`, `go test ./... -count=1` (seven packages) and `gofmt -l` were clean
-on the release commit. Annotated tag `v0.5.0` at `572cc61` is pushed; `v0.1.0`–`v0.4.0` were not moved;
-**zero GitHub releases**, so `release.yml` has never run. Installed and driving **two** lights under
-**one** printer — `0.5.0`'s first start stepped the store from **schema 7 to 8** and kept both bindings,
-all three lights and the operator's single layout row. The bundle carries **seven screens**, all on the
-design system; `module.yaml` still says the requirements name eight.
+**The `.core` symlink is the thing that breaks a fresh checkout, so it is the first thing to check.** `go.mod`
+replaces the SDK with `./.core/sdk`, and `.core` is a gitignored relative symlink to the Connect checkout
+(`ln -s ../prusa-connect .core`). A **bare `git archive` export cannot build** until that link is recreated
+inside it as an absolute one (`ln -s /work/prusa-connect <src>/.core`), because a relative link to a host path
+does not resolve inside a container. The relative form is right in the checkout and in the marketplace
+builder, which is why `go.mod` names it that way.
 
-## 3. How to build, and how to prove
+## 3. State — what is on the host as this was written
 
-**Go is not installed on the host and must not be.** Every build and test runs in a container:
+- **The tree is clean at `8fa16e6`** ("The 0.12.1 install, seen on the wall"), level with `origin/main`.
+- **The running version is `0.12.1`**, built from `42394bd` and staged at
+  `/config/config.d/wled-release-42394bd`. Read back from the instance, `GET …/status` answers
+  `build: {version 0.12.1, contract 1, store_schema 10}`.
+- **Tag `v0.12.1` is at `1881875`**, the commit that wrote the install record; `8fa16e6` on top of it records
+  the wall confirmation. Twelve tags exist in total (`v0.1.0`–`v0.5.0`, `v0.7.0`, `v0.9.0`–`v0.9.2`,
+  `v0.9.4`, `v0.10.0`, `v0.12.1`) — several releases went out untagged, including `0.11.0` and `0.12.0`, so a
+  tag is not evidence that a release happened and its absence is not evidence that one did not.
+- **Readiness is `serving 7 declared 7`, `blocked: []`, `ready: true`.**
+- **The store is schema 10**, 2,259 B, `c80b4238…a8979` — the same digest before and after the `0.12.1`
+  install, because an install that only changes behaviour does not rewrite a document.
+- **Two bindings, one printer, two lights**: `Hermes MK4` (`07e893bb…`) drives the whole panel and segment 2
+  of the strip. `last_send.ok` is `true` on both.
+- **Memory is about 17.5 MiB against the 32 MiB the manifest asks for.**
+- **Fifteen rollback directories exist**, one per install from `0.3.0` onward. Thirteen of them are `0.6.0`
+  through `0.12.1`, and each is two halves — the store put back first, then the release re-staged with
+  `module add -approve -settings` and **one** restart.
+
+## 4. The operator's settings, and why they must not be moved
+
+These are his, not defaults, and a release that quietly overwrote them would be a regression he would see on
+the wall rather than in a log. Read them before an upgrade, and read them again after.
+
+| setting | value | why it is that |
+|---|---|---|
+| `timezone` | `America/Vancouver` | the zone a brightness window is judged in; `origin: operator` |
+| `clock` | `24-hour` | his reading of the finish time |
+| layout row, key for key | `bar: true`, `bar_band: top`, `bar_rows: 12`, `percent: true`, `percent_scale: 5`, `name: true`, `printer_name: true`, `remaining: true`, `ends: false`, temperatures / elapsed / material / layer all `false`, rotation `take-turns` at 15 s | the row he built and tuned; `percent_scale: 5` is what fits three digits where he wants them, and `ends: false` was a deliberate step back from a wider line |
+
+`GET /bindings/{id}/layout` answers with `overridden: true` and `origin: store` when the row is his rather
+than a default, and `GET /timezone` says `origin: store`, `source: operator`. If either of those says
+otherwise after a release, the release moved his settings and that is the defect.
+
+## 5. What the panel says, in order
+
+The panel's statements are checked **in this precedence order**, and this order is the specification. A
+`0.12.1` panel walks it top to bottom and stops at the first case that is true.
+
+| case, in this order | what the panel says |
+|---|---|
+| a dialog is open | the dialog's own words — unchanged, and it outranks everything |
+| the machine is `PAUSED` | `PAUSED 34%`, or `PAUSED` when there is no percentage it may present |
+| the machine is `STOPPED` | `STOPPED`, the same way |
+| a spool this build can name against a file that names another | `FLEX LOADED` / `FILE SAYS PETG` |
+| no material reported at all, and a job on the bed | `NO FILAMENT` / `LOAD IT TO START` |
+| otherwise, the nozzle below its target | `HEATING TO 240` / `FOR FLEX` |
+| otherwise | the ordinary picture — the name, the percentage, the bar, the rotation |
+
+`PRINTING`, `IDLE`, `BUSY`, `READY` and `FINISHED` are given **no** word on purpose: on each of those the
+picture says more than a word would. The state table's `word` setting is a different feature and is
+untouched by any of this.
+
+- **Two lines, 42 characters a line** — the panel's own width at the scale the dialog's text is set in — and
+  a statement that does not fit is **refused rather than clipped**, with the band shortened to one line
+  rather than a line cut in half.
+- **The `PAUSED` and `STOPPED` words sit outside the picture rotation.** They are a statement, held for as
+  long as the machine stays in that state and re-pushed on the once-a-second repeat that keeps the controller
+  in realtime. They are not one slide in three: the operator watched a forty-five-second window, saw the
+  picture change every few seconds, and said a word that appeared one turn in three would read as a fault.
+- **All of them are drawn where the job name is drawn.** A layout with that line off keeps the old picture;
+  the statement is not given a place of its own. That is a deliberate constraint — one composer decides one
+  band — and it is the first thing to check when a statement is reported missing.
+- **A word is only shown while it may be trusted.** A paused machine whose readings have gone quiet says
+  nothing rather than repeating `PAUSED` from a reading minutes old. A terminal word survives silence, as its
+  colour does: nothing the printer says next would change that it was stopped.
+
+## 6. Build, and what proves a build
+
+Go is **not installed on the host and must not be**. Everything runs in `golang:1.26.11` as uid `1000`, with
+the tree and the SDK checkout mounted:
 
 ```bash
 docker run --rm --user $(id -u):$(id -g) \
@@ -64,261 +135,133 @@ docker run --rm --user $(id -u):$(id -g) \
   golang:1.26.11 go test ./... -count=1
 ```
 
-Add `-e CGO_ENABLED=1` and `-race` for the race run. A **bare `git archive` export cannot build** until
-`.core` is recreated inside it as `ln -s /work/prusa-connect <src>/.core` — the `go.mod` replace points at
-`./.core/sdk`, and a symlink to a host path does not resolve inside the container.
+**The five Go gates**, all clean before a commit: `go build ./...`, `go vet ./...`, `go test ./... -count=1`,
+`gofmt -l .`, and `CGO_ENABLED=1 go test -race ./...`. The suite is **589 tests** across seven packages —
+427 in the root package, 49 in `internal/wled`, 48 in `internal/render`, 38 in `internal/printer`, 14 in
+`internal/ddp`, 7 in `internal/text` and 6 in `internal/matrix` — and none of them touches a network or a
+device: the fakes and `httptest` servers are the whole of it, and the ones about a five-minute outage move a
+fake clock instead of waiting.
 
-Four gates before any commit: `go build ./...`, `go vet ./...`, `go test ./... -count=1`, `gofmt -l .` (any
-output is a failure), plus `-race` with `CGO_ENABLED=1`. Binaries are static (`CGO_ENABLED=0`); the process
-runs inside the container as a child of its PID 1.
+**The UI gates** are `pnpm run check` (`svelte-check`) and `pnpm run build`, on the bundle in `ui/`.
 
-**Build a release from `git archive HEAD`, never from a dirty tree** — another writer has been seen
-restoring files in this checkout. `/home/robchartier/prusa/build-release-69cc791.sh` is the script this
-wave used and is worth copying:
+**Build a release from `git archive HEAD`, never from a dirty tree** — another writer has been seen restoring
+files in this checkout mid-session. The UI half is only rebuilt when `git diff --stat <installed sha>..HEAD --
+ui/` is non-empty; when that diff is empty the running bundle is copied out of the installed release and
+`cmp` records that it is byte-identical. A stale bundle is a stale screen with every checksum still passing,
+and a needless rebuild is a digest nobody can explain.
 
-- the four platform binaries come out of the export in `golang:1.26.11`, `-trimpath`;
-- **the UI half is only rebuilt when `git diff --stat <installed sha>..HEAD -- ui/` is non-empty.** When
-  that diff is empty the bundle is copied out of the release that is already installed and `cmp` is used to
-  record that it is byte-identical — a stale bundle is a stale screen with every checksum still passing, and
-  a needless rebuild is a new digest nobody can explain. This wave reused `ui/index.js`
-  `a46ac73b…`, identical to what was running;
-- `checksums.txt` covers every file but itself, then `sha256sum -c` inside the container after the copy in.
+## 7. How a release goes out
 
-**Install / update** (in place, needs one restart — the host reads `config/config.d/resources.json` only
-at start):
+1. **Both halves' versions agree.** `module.yaml`'s `version` and the `extension.Version(...)` the binary
+   reports are compared by the host as exact strings; a mismatch is a refused start, not a warning. A version
+   bump is therefore a decision, made in two places at once.
+2. **The tag must end with the version in `module.yaml`.** `release.yml` fires on `release: published`, and
+   the marketplace's builder hands that commit to Prusa for review. Pushing a branch publishes nothing.
+3. **Beta is a GitHub pre-release flag**, not a version suffix and not a manifest field.
+4. **`release.yml` signs with the environment named `release`**, which holds
+   `PRUSA_CONNECT_EXTENSION_SIGNING_KEY`. The key lives in the GitHub environment; the file in §2 is the
+   local copy and is never the thing that gets committed.
+5. **`Check the release (dry run)` in `ci.yml` is the gate that actually matters.** It builds the release
+   directory, signs it with a throwaway key made in the runner and thrown away, packs it and stops before the
+   upload — so it proves the whole publish path on every push without needing a privilege. It silently
+   skipped for three releases once, which is why it is worth reading its step output rather than the
+   workflow's green tick.
+6. **Install needs one restart of the core and nothing else.** `module add` writes the record; a core that is
+   already answering read its record at start and will not read it again. Readiness is what says it came
+   back.
 
 ```bash
-docker exec prusa_connect /prusa_connect module add github.com/nothingmn/wled-printer-status@0.2.0 \
-  -from /config/config.d/wled-release-<sha> -approve
+docker exec prusa_connect /prusa_connect module add \
+  github.com/nothingmn/wled-printer-status@0.12.1 \
+  -from /config/config.d/wled-release-42394bd \
+  -approve -settings /config/config.d/wled-settings-4e93d67.json
 docker restart prusa_connect
 ```
 
-**`-settings` must not be passed with the old settings file any more, and this is not a style note.** The
-manifest declares no options (`docs/product-requirements.md` §4), so a settings block is a block of keys the
-module does not read, and the host refuses the start:
+## 8. What is proved, and what is not
 
-```console
-$ docker exec prusa_connect /prusa_connect module add … -settings /config/config.d/wled-settings.json -approve
-# install succeeds, the block is written into the declaration verbatim, and the instance then fails:
-#   the config block carries a key this type does not read: "bindings", "brightness", … . This module's
-#   manifest declares no settings
-```
+**Proved, by command or by eye:**
 
-Measured in the host's own source, not on the instance — `moduleSettings` in
-`internal/app/resourcehost/settings.go` refuses any non-empty block when the manifest declares no options, and
-`keptSettings`/`resource.Restore` copy a block through unvalidated when there are no options to mask. Leave the
-flag off: an install with no settings keeps only the keys the manifest declares (none), so the declaration's
-`config:` block is emptied and the module starts on its own defaults and its store. `-settings` with a file
-holding `{}` is equally safe, and is worth nothing.
+- **The five Go gates and the two UI gates** on the release commits, including the race run.
+- **Thirteen installs, `0.6.0` through `0.12.1`**, each with a verified rollback directory and exactly one
+  restart. The `0.12.1` install finished with readiness `7/7`, zero `level=ERROR` lines and both lights
+  `last_send.ok`.
+- **The operator's own reading, on 2026-12-10, in his words: "stop, pause, wrong filament all confirmed
+  working."** He was reading the wall, not the module's pages, and a report by eye is what it is — it is also
+  the first hardware evidence for the three statements `0.12.1` added.
+- **The ten-second bound has one measured number: about 2 s into a change and about 1 s out of it.** It is
+  the operator's timing on the wall, not a stopwatch in an install log; `docs/installing-locally.md` §19–§23
+  carry no bound of their own, and what they do carry is the module's own leg — the push following the
+  reading by 0.0001 s typical, 0.0009 s worst — plus a start-up that reached both lights in 1.2 s and 2.9 s.
 
-The same version has now been accepted four times; the host compares the manifest string to the child's
-own `extension.Version("0.1.0")` exactly, so a version bump is a decision, not a detail.
+**Not proved:**
 
-**The diagnostic ladder** — the four preview routes fire at every light the module drives, and `light=`,
-the name `GET /controllers` answers with, aims one request at one light:
+- **A restore at real hardware.** Snapshots, the confirmation and the safety copy are code and unit-test
+  coverage; nobody has put a light back from a snapshot and compared the result to the backup.
+- **A 12-hour clock on a real panel.** The setting exists, `clock: 24-hour` is what the operator runs, and the
+  other branch is tested, not seen.
+- **`frame.lit` against real pixels.** The count that the frame reports is the composer's own arithmetic; no
+  reading has decoded the controller's pixels and compared the two. `GET …/frames` renders the frame, not the
+  bytes pushed, so it can disagree with the wall — during a dialog it once reported 16,384 black pixels while
+  the panel was carrying 748 red ones.
+- **Discovery.** This module does not browse for lights. `POST /lights` with a typed address is how a light is
+  added, and `docs/mdns-in-docker.md` is the host-side setting that would let a container see mDNS at all.
+- **Replace.** Replacing a light is specified — identical hardware, segments matched by name — and no light
+  has been replaced on these two.
+- **The `PAUSED` and `STOPPED` words under a name-less layout.** They are drawn where the job name is drawn,
+  so a layout with that line off is specified to keep the old picture; no one has run that layout and looked.
 
-```bash
-B=http://10.0.0.160:8080/api/v1/modules/com.github.aux.nothingmn.wled-printer-status
-curl -s -X POST "$B/preview-pattern?pattern=solid&hold=180"                       # whole panel white → transport
-curl -s -X POST "$B/preview-pattern?pattern=border&hold=180"                     # 2px white edge  → LED map
-curl -s -X POST "$B/preview-pattern?pattern=quarters&hold=180"                   # R/G/B/W bands   → orientation
-curl -s -X POST "$B/preview-pattern?pattern=solid&hold=8&light=10.0.0.253"       # one light only
-curl -s -X POST "$B/preview-finished?hold=180"                                   # the word FINISHED
-curl -s -X POST "$B/preview-frame?percent=41&name=MK4IS&hold=8"                  # the composed steady frame
-```
+## 9. Traps
 
-That ladder is what closed the biggest open question in the project — one look answered transport, LED map
-and orientation at once — and it refused every request on a two-light install until `5104b90`.
+Each of these has cost somebody an afternoon. They are in the order a person meets them.
 
-**What an answer proves.** Every picture this module draws, including all four patterns, goes out **over
-DDP with an establishing body underneath** (§6). So the controller's `/json/state` will *never* show the
-pixels: it shows segment 0 carrying the picture's name, the bounds it was given, and `live` in
-`/json/info` while the stream runs. To see the actual bands, capture the datagrams:
+- **One writer per checkout.** Another agent's uncommitted work lives in this tree routinely. Never
+  `git reset --hard`, `git checkout -- .` or `git clean` here, and commit only files you changed.
+- **The panel rotates, so digest the picture before concluding anything.** A sample that reads one instant
+  will show you a slide and not the statement. Draw every second of two whole turns, or compare against a
+  picture the test stamped itself — which is what `TestAPausedPanelDrawsTheWordAndHoldsIt` does.
+- **WLED's realtime hold is 25 s on these two controllers** (2.5 s is the firmware default; the module reads
+  the figure from the controller). Stop pushing for longer than that and the light leaves live mode and
+  reverts to its own segments. **A JSON state write does not end live mode**, so "I wrote the state and the
+  pixels went back" is not a thing that happened.
+- **`/job/state` carries a stop while `/state` goes `IDLE`.** A state read from `/state` alone cannot tell a
+  stopped print from one that never started — which is why `STOPPED` was dead code until `0.12.1` and why
+  `standingState` in `internal/printer` reads both.
+- **The printer only reports a spool while a job runs.** An idle machine reports no material, so an absent
+  material is not "no filament" and must not be drawn as one.
+- **Amber is shared by four states** — `IDLE`, `BUSY`, `PAUSED` and `ATTENTION`. Colour alone cannot tell
+  them apart, which is exactly the report that produced `0.12.1` ("everything was amber and nothing said
+  paused").
+- **`gofmt -l` exits 0 while listing files.** It is a listing, not a check. Any output is a failure, so run it
+  and read it; do not rely on the exit code.
+- **The race gate needs `CGO_ENABLED=1`.** The default `CGO_ENABLED=0` build silently has no race detector,
+  and `-race` appears to pass because it does nothing.
+- **`checks:` only take effect on a re-add.** They live in the declaration the host wrote at install, so an
+  instance upgraded by swapping files keeps the old list — which is why releases that move permissions say
+  "re-add the module after upgrading".
+- **`module add` needs the full namespace**: `github.com/nothingmn/wled-printer-status`, not the bare
+  repository name, which answers 404.
+- **Both halves' versions must agree**, exactly, as strings (§7.1).
+- **A newer store is refused by number.** The document carries `storeVersion` (10 today) and a build asked to
+  read a higher one refuses it by naming both versions rather than guessing. That is why a rollback carries
+  the store with the binary, and why the store is put back first.
+- **Staging needs a root container over the config volume.** The volume is root-owned on the host, `docker cp`
+  lands files as uid 1000, and the module's own container drops `CAP_CHOWN`, so the `chown` from inside it is
+  refused. Use a throwaway container over the volume with `--security-opt label=disable`, then verify with
+  `docker exec -u 10001 prusa_connect … sha256sum -c checksums.txt`.
 
-```bash
-docker run -d --name ddpcap --net=host --cap-add=NET_RAW --cap-add=NET_ADMIN \
-  -v /tmp/ddp:/out alpine:3 sh -c 'apk add -q tcpdump >/dev/null 2>&1; \
-    exec tcpdump -i enp4s0 -n -s0 -U -w /out/ddp.pcap udp port 4048'
-# fire a preview, wait out the hold, then: docker stop ddpcap
-```
+## 10. Where the detail lives
 
-Each datagram is a 10-byte DDP header (offset at bytes 4–8 big-endian, length at 8–10) followed by RGB
-triples from `offset/3`. Reassemble by offset and the frame is yours, pixel for pixel. `tcpdump` on the
-host itself is not allowed (`sudo` needs a password); the container with `--net=host` is.
+| document | what it is for |
+|---|---|
+| `AGENTS.md` | the invariants that cost blood, the gates, the traps in their technical form |
+| `docs/product-requirements.md` | locked 2026-11-19; eight screens; what is a requirement and what is a preference |
+| `docs/installing-locally.md` | §1–§8 the install mechanics; §9–§10 the `0.4.0` and `0.5.0` installs; **§11–§23 one section per release from `0.6.0` to `0.12.1`**, each with its gates, install output, proofs and rollback; **§24 the operator's reading of the wall** |
+| `CHANGELOG.md` | one entry per release, in the same order, written for a person |
+| `README.md` | the module as an outsider meets it, plus how to install it without the marketplace |
+| `docs/mdns-in-docker.md` | the mDNS setting, its check and its undo |
+| `docs/design/`, `docs/style-guide.md` | the screens' mockups and the design system they are built on |
 
-## 4. What is settled — do not re-litigate
-
-`docs/product-requirements.md` is **locked** (2026-11-19) and describes eight screens, each of which has a
-working mockup in `docs/design/v2/`. Highlights that have already cost arguments:
-
-- **The module is driven by its own UI.** The manifest-settings text areas are gone as an editing surface.
-- **Configuration lives in the module's own store**, which survives a restart and an upgrade but **not a
-  `module purge` or a fresh install** — the answer is the per-light `download a backup`. This is stated in
-  the README because it differs from how Connect modules normally behave.
-- **Presets are WLED's.** Our UI only names one. No preset gallery, no effect/speed/palette editor.
-- **A state may carry a word**, and that word **beats the Layout composer**.
-- **A pause switches the light off** — not frozen — with `10 min / 1 hour / 6 hours / 1 day / 3 days /
-  forever`. Exception: a borrowed zone is **handed back**, never powered off, and that has no exception for
-  a silent printer (proved by `TestAPauseOnABorrowedZoneHandsItBackWhenThePrinterIsStale`).
-- **One printer may sit on several lights** (multi-room). A **segment** carries one printer only.
-- **Replacing a light requires identical hardware** — same shape, same pixel count — and matches segments
-  **by name only**.
-- **Responsive layout is required** (it is used from a phone). No UI localisation. Colour-blind
-  accommodation is explicitly not a requirement.
-
-## 5. What is built, and what is not
-
-**All nine items of the old backend list are code, deployed on two lights at schema 5.** What each one is,
-in the order the UI needed them:
-
-1. **`GET /controllers/{name}`** — a light's own segments, so every segment picker has something to offer.
-2. **`GET /frames`** — one picture per binding for the Overview thumbnails: the frame the painter decided,
-   the reading's age, the last write, and the PNG in base64, drawn by the same code that draws the light.
-3. **`GET /devices/{name}/snapshot`, `GET …/snapshot/{id}`, `POST …/restore`** — configuration snapshots
-   with an explicit confirmation, a safety snapshot before the write and a wait for the light to answer.
-4. **The moment table** — `GET /lights/{light}/moments`, `GET/PUT/DELETE /moments/{moment}`: per
-   (light, printer) × moment, colour, word, preset or effect.
-5. **The state table** — `GET /states`, `GET/PUT/DELETE /states/{state}`: colour, word and `holds`
-   (`forever`, `30s`, `60s`, `5m`) with `colour_origin` / `word_origin` saying what was the operator's.
-   The answer carries `word_shows` and `word_until`, because a bare 200 cannot say a word was spent before
-   anybody read it.
-6. **Layout storage per binding** — `GET/PUT/DELETE /bindings/{id}/layout` and `GET /lights/{light}/layouts`:
-   bar, bar band and rows, percentage, name, remaining, rotation, take-turns or side-by-side.
-7. **Brightness windows by route** — `GET/POST /windows`, `PUT/DELETE /windows/{index}`, judged in the zone
-   the settings name and never defaulted to the process's clock.
-8. **Pause, global and per binding** — `GET/PUT/DELETE /pause`, persisted with a timed expiry, with the
-   borrowed-zone exception above.
-9. **A versioned store** — schema 5 on disk, every version's upgrade an explicit step with its own reader,
-   and a document from a *newer* release refused by name and both versions.
-
-Around them: the binding routes (`GET/POST /bindings`, `GET/PUT/DELETE /bindings/{id}`), `/printers`,
-`/controllers`, `GET /devices/{name}/presets` (a light's own presets, by slot and name, read-only, which
-is the list a moment's `which` is picked from), `POST /devices/{name}/identify` (**deployed since `0.2.0`**: the flash that says which light a name means
-— on and off, one second in each state, five times, then put back exactly as it was found; it answers `202`
-as the flash starts because ten seconds does not fit the host's ten-second call. Proved once on the strip:
-the light's `/json/state` was byte-identical across it, and the log carried the line when it was back),
-the four preview routes, `/status`,
-`/wled-printer-status`, and a Svelte UI bundle served from the module's own `ui/`.
-
-**The page carries seven of the requirements' eight screens.** `ui/src/screens.ts` is the whole list —
-Overview, Bindings, Events, Colours, Layout, Lights, Diagnostics — and the built bundle holds each id and
-its catalogue key, proved by grepping the shipped `index.js` rather than the source. **Settings (§2.8) has
-no component in this tree**: there is no `settings.svelte`, no `screen.settings` key in the bundle, and no
-rail entry for it. That is the one gap between §2 and the page, and it is the first item of UI work rather
-than a defect to hide. The Devices card's `identify` button is also still **off**: its route answers (above)
-and the card is not wired to it, which the card now says in as many words instead of claiming the route
-does not exist.
-
-**Genuinely open — do not report these as done:**
-
-- **The Settings screen (§2.8) is not built.** The page holds seven of the eight screens the requirements
-  name. There is no component, no catalogue key and no rail entry for it, so a person cannot read the
-  version, the memory budget, the permissions or the egress from the page, and cannot set the timezone
-  there — that one is still a manifest setting the host draws. Building it is UI work with no backend
-  behind it: every fact it shows is already answered by `/status`, `/windows` and the declaration.
-- **Multi-room's per-binding pause is still keyed on the printer.** Two bindings driven from one printer
-  cannot be paused independently: the pause row's scope names the printer, and the printer is the same for
-  both lights. The store shape and `pause.go` accept a per-binding scope; the route and the key are what
-  have not been separated.
-- **`light-lost` never fires.** A binding whose controller stops answering is logged and survives, and its
-  thumbnail goes stale, but no state or moment says "this light is gone", so nothing on the wall shows it.
-- **`error-or-attention` vs `filament-change` on ATTENTION.** The printer reports one ATTENTION word for
-  both a filament change and an error a person must clear, and this module cannot tell them apart, so both
-  draw the ATTENTION colour and neither carries a word. Distinguishing them needs the printer's own error
-  code mapped, which has not been done.
-- **Snapshot retention.** Snapshots are taken before every restore and never pruned: how many are kept, for
-  how long, and who deletes them is an open question, not a bug.
-
-## 6. Measured facts — the expensive knowledge
-
-Each cost real time to learn; none should be re-derived.
-
-- **The controller's pixels cannot be read back.** `/json/state` has no `i` array, `/peek` is 404, and
-  `pwr` reads **0 even with the whole panel solid red**. A picture is verified by eye, by the DDP capture
-  in §3, or not at all.
-- **But the panel's own segments are the right instrument for "is it black".** Whatever `live` is doing,
-  `/json/state` carries the body the panel falls back to the instant live mode ends, and that body is the
-  colour the wall shows. So reading `/json/state` ten times a second across a hold's end answers "was
-  there a black gap" without a capture and without an eye — measured that way, a word's hand-back lands
-  0.07–0.29 s after the stroke (`531e73c`) and was missing entirely before it.
-- **A frame equal to the last one delivered is not proof the light is showing it.** The writer suppresses
-  an unchanged picture to save traffic, and a held word takes the light with its own establishing body plus
-  DDP pixels — so the frame "already shown" is not on the wall while the word is up. That suppression was
-  the black panel: the steady frame at a hold's end was never written, and whether the panel came back in
-  0 s or 15 s depended only on where the sixty-second heartbeat sat. A picture that is not a frame must
-  say so (`overwritten` in `drive.go`), the way the event path clears `last` for the same reason.
-- **Every picture goes over DDP, patterns included.** `paintEvent` writes one establishing body — segment 0
-  given the whole geometry, in the background colour, named with the picture's word and otherwise with its
-  name cleared; segment 1 the frame's remainder, off — and then pushes pixels. Which is why `/json/state`
-  during a `quarters` preview reads `seg0 n='quarters' start=0 stop=48` on the strip and `0..256` plus a
-  remainder segment on the panel, all in black, with the bands visible only on the wire.
-- **The strip's `quarters` is four bands of twelve, red→green→blue→white, in that order** — captured off
-  the wire on 2026-11-19: pixels 0–11 `(255,0,0)`, 12–23 `(0,255,0)`, 24–35 `(0,0,255)`,
-  36–47 `(255,255,255)`. The panel's is four 128 × 32 quadrants, 4096 pixels each, the same four colours.
-- **Realtime dies 2.5 s after the last datagram**, so a still picture is repeated **once a second** —
-  about 50 kB/s, ~400 kbit/s.
-- **The panel's LED map is row-major `y*width+x`** and correctly oriented — proved with the `quarters`
-  pattern, not assumed.
-- **A config write does not reboot** (WLED 16.0.1, measured): `POST /json/cfg` accepts full or **partial**
-  bodies, answers `200 {"success":true}` in 65 ms, and needs `"rb":true` in the body or a separate
-  `POST /json/state {"rb":true}`. **A reboot takes 5.7 s.** An identity restore caused **no outage at all**.
-  Nothing in this module posts `/json/cfg`; pixels are its job, configuration is not.
-- **Omitting the `nw` section makes WLED clear `nw.linked_remote`** (`cfg.cpp:64`). Send **`nw` minus
-  `ins`** — keep the section, never the credential. **The WiFi PSK is not in a config dump at all**, so a
-  literal 100 % clone is impossible.
-- **A prerelease version cannot install.** `0.1.0-beta.1` parses, installs and never starts. The beta is
-  expressed by a GitHub **pre-release** on the same `0.1.0`.
-- **The Connect host renders nothing from a module's OpenAPI**, and the settings pane it used to render for
-  this module was nine closed types with no enum and no colour. This is why the product needs its own UI —
-  and as of this release the manifest declares no options at all, so the pane is gone from the module's page
-  and the store is the only editing surface (§4).
-- **A word's `set_at` is what makes a word on a long-running state visible.** The hold runs from the later
-  of the state's entry and the write, and the write's instant is kept in the store — measured at schema 5:
-  `{"state":"FINISHED","word":"QA","holds":"30s","set_at":"2026-11-19T12:24:33.160940222Z"}`.
-- **`last_send` was a change-age wearing a write-age label on the pixel transport.** Measured on 2026-11-19
-  while a print ran: the panel's `last_send` read `948.5s` and climbed by exactly the wall clock (`950.2`,
-  `965.3`, … `1055.5`), while the strip beside it cycled `9.3 → 56.5 → 11.5 s` and both readings were
-  `0.4 s` old. The composed picture, and a hold's word, push once a second to keep the firmware in
-  realtime; those pushes are writes and none of them were recorded, so the field stood at the instant the
-  picture was established. `repeatComposed`, `republish` and the event/hold repeats now go through
-  `report`, which is where every other write is recorded.
-- **A test that stamps a fixture with a fixed noon and lets the writer keep `time.Now` is a time bomb.**
-  `TestAPauseOnABorrowedZoneHandsItBackAndPowersNothingOff` passed all morning and failed every run after
-  12:10 UTC, because its pause had silently expired; the writers a pause test builds must be given
-  `newFakeClock(at)` and `clock.watch(pen)`. Fixed in `69cc791`, with a stale-printer sibling beside it.
-- **Commit messages truncate at a backtick** when passed over ssh. Use `git commit -F -` with a heredoc, or
-  a message written to a file.
-
-## 7. What the operator still owes
-
-- **The v0.1.0 release**, whenever he wants the marketplace beta: Draft a new release → existing tag
-  `v0.1.0` → paste the prepared body → **tick "Set as a pre-release"** → Publish. That fires `release.yml`.
-- **A QA round on the two lights** — the ladder through both, a word set on `FINISHED` and cleared, and the
-  four open items in §5 judged: only his eyes settle what a light is showing, and §6 says why no route can.
-- **`AGENTS.md`** still carries a stale test count and the sentence about a printer appearing in at most one
-  binding. That file is the operator's to release; a policy guard blocks an agent editing it.
-
-## 8. Rules that will bite you
-
-From `AGENTS.md`, which outranks this document: a borrowed segment is **always** given back; two writers
-never share one segment; **secrets never enter tracked files**; scope every write to your own files (other
-agents work in this checkout); never `git reset --hard`, `git checkout -- .` or `git clean`; **no claim
-without the command and its output beside it**, and write "unverified" where the evidence is missing.
-
-Two habits this project rewarded: **measure rather than reason** (three of the six biggest discoveries were
-guesses that turned out to be false), and **say what the light will actually do** rather than what the code
-intends.
-
-## 9. Where the evidence is
-
-- `docs/installing-locally.md` — the install log, run by run, with the commands and their output. The
-  ninth run is this deploy: `531e73c`, binary `17189a45…`, store unchanged at 5, and the panel read
-  across the stroke of a held word.
-- `docs/handoff.md` (this file) — the starting point, and §5's open list.
-- `docs/program/portfolio.md` in the program-manager tree — the decision register, every entry with the
-  operator's own words and the command output that proved it.
-- `docs/program/wled-printer-status-v2-requirements.md` — the locked requirements.
-- `docs/program/wled-printer-status-test-sheet.md` — what needs the operator's eyes, item by item.
-- `docs/design/v2/` in the repository — the eight approved mockups.
-- `/home/robchartier/wled-rollback/` — every release archive, its rollback note, and the pre-install copies
-  of both controllers.
+**The two facts a reader most often needs and most often gets wrong:** installing restarts the core — the
+install is not finished until the container comes back and readiness says so — and a light is found by typed
+address, never by browsing.

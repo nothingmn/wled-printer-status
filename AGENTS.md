@@ -76,7 +76,7 @@ Everything odd about this repository follows from that one sentence:
 | `.github/workflows/release.yml` | Publishes to the marketplace on a released tag. Pins `core-ref: sdk/v0.1.0-beta.1`. |
 | `docs/product-requirements.md` | **The locked v2 product requirements** (approved 2026-11-19): eight screens, the cross-cutting decisions, the backend work list and a proved/unproved section. The operator-locked state table lives in its Appendix A. Where it disagrees with anything else in this repository, it wins. |
 | `docs/design/v2/` | **The design of record** — one working HTML mockup per screen, each with a `README.md` recording its decisions and the operator own words. The requirements describe these screens; if the two differ, the requirements win and the mockup is stale. |
-| `docs/handoff.md` | **Start here if you are new to this repository.** The handoff: where things live, how to build and prove, what is settled and what is not, the backend work list, and the measured facts worth not re-deriving. |
+| `docs/handoff.md` | **Start here if you are new to this repository.** The handoff, written at `0.12.1`: where things live, the operator's own settings, what the panel says and in what order, how to build and prove, how a release goes out, what is proved and what is not, and the traps worth not re-deriving. |
 
 The split matters in one direction only: a change to a `internal/` package or to `drive.go`'s painting is
 a change to working code that has tests, and a change to *what* the light should show — a new colour, an
